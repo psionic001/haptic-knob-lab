@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<title>Haptic Knob Lab</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 40 40" class="logo" aria-hidden="true">
+      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2dd4bf"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs>
+      <circle cx="20" cy="20" r="17" fill="none" stroke="url(#lg)" stroke-width="3"/>
+      <circle cx="20" cy="20" r="9" fill="url(#lg)"/>
+      <line x1="20" y1="20" x2="20" y2="6" stroke="#0b1020" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <div>
+      <h1>Haptic Knob Lab</h1>
+      <span class="subtitle">v0.3.8 · created by psionic001 on GitHub · MIT licence</span>
+    </div>
+    <div class="motor-badge" id="motorBadge" tabindex="0" aria-describedby="motorCard">
+      <img class="so-logo" src="img/stepperonline-logo.png" alt="" onerror="this.remove()">
+      <span class="so-word">STEPPERONLINE</span>
+      <span class="motor-name" id="motorName">A6M80-750H2B1-M17</span>
+      <div class="motor-card" id="motorCard" role="tooltip">
+        <img class="motor-photo" src="img/a6m80-750-motor.jpg" alt="STEPPERONLINE A6M80-750 servo motor" onerror="this.remove()">
+        <div class="mc-title">A6 Series 750 W EtherCAT servo kit</div>
+        <div class="mc-model">Kit <b>A6-EC750H2B1-M17</b> · drive A6-750EC · motor <b id="mcMotor">A6M80-750H2B1-M17</b></div>
+        <ul>
+          <li>750 W, 3000 rpm, 2.39 N·m rated (7.16 N·m peak)</li>
+          <li>17-bit absolute encoder, IP67, 80 mm flange</li>
+          <li>24 V holding brake</li>
+        </ul>
+        <div class="mc-src" id="mcSrc">The motor this app was tested on. Connect a drive to read what it reports.</div>
+        <a href="https://www.omc-stepperonline.com/a6-series-750w-ethercat-ac-servo-motor-kit-3000rpm-2-39nm-w-brake-17-bit-absolute-encoder-ip67-a6-ec750h2b1-m17" target="_blank" rel="noopener">Product page at STEPPERONLINE ↗</a>
+      </div>
+    </div>
+  </div>
+  <div class="status" id="status"></div>
+  <div class="actions">
+    <button id="enableBtn" class="btn btn-enable">ENABLE</button>
+    <button id="stopBtn" class="btn btn-stop">STOP<small>Space</small></button>
+  </div>
+</header>
+
+<main class="layout">
+  <nav class="modes" id="modeList" aria-label="Modes"></nav>
+
+  <section class="centre">
+    <div class="card dial-card">
+      <canvas id="dial"></canvas>
+      <div class="dial-hint" id="dialHint">Drag the knob with the mouse to turn it. Let go to release it.</div>
+    </div>
+    <div class="gauges">
+      <div class="card gauge">
+        <h3>Torque</h3>
+        <canvas id="gTorque"></canvas>
+      </div>
+      <div class="card gauge">
+        <h3>Speed</h3>
+        <canvas id="gSpeed"></canvas>
+      </div>
+      <div class="card gauge">
+        <h3>Cap use</h3>
+        <canvas id="gCap"></canvas>
+      </div>
+      <div class="card gauge wide">
+        <h3 id="feelTitle">Feel</h3>
+        <canvas id="gFeel"></canvas>
+      </div>
+    </div>
+    <div class="card meter-card">
+      <div class="meter-head">
+        <h3>Motor torque <span class="meter-sub">the whole motor range, so you can see where your cap sits</span></h3>
+        <label class="meter-knob">knob Ø <input id="meterKnob" type="number" min="10" max="300" step="1" value="50"> mm</label>
+        <button class="btn btn-ghost meter-reset" id="meterReset">Reset peaks</button>
+      </div>
+      <canvas id="gMeter"></canvas>
+      <div class="meter-read">
+        <div><span>App command</span><b id="mrCmd">–</b></div>
+        <div><span>Drive reports</span><b id="mrDrv">–</b></div>
+        <div><span>Peak (drive)</span><b id="mrPeak">–</b></div>
+        <div><span>Felt at the knob rim</span><b id="mrRim">–</b></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="card safety-card">
+      <div class="card-head safety-toggle" id="safetyToggle" title="Show or hide the safety settings"><span class="mode-icon safe-icon"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg></span><h2>Safety</h2><span class="safety-sum" id="safetySum"></span><button type="button" class="fold-btn" id="safetyChev" aria-expanded="true"><span class="fold-arrow">▾</span><span class="fold-txt">Hide</span></button></div>
+      <div class="safety-body" id="safetyBody">
+      <div id="safetyParams"></div>
+      <ul class="rules">
+        <li>Hard ceiling: <b id="hardCap"></b> of rated torque, fixed in the code (the full-power unlock raises it to 100 % in some modes, until you untick it or reload).</li>
+        <li>No torque until you turn the shaft by hand.</li>
+        <li>Torque fades in over 0.5 s after every mode change.</li>
+        <li>The motor can resist at any speed, but only push the shaft below the speed limit.</li>
+        <li>Overspeed or fast oscillation stops the drive.</li>
+        <li>STOP or Space: zero torque, drive disabled.</li>
+      </ul>
+      </div>
+    </div>
+
+    <div class="card mode-card">
+      <div class="card-head"><span class="mode-icon" id="modeIcon"></span><h2 id="modeName"></h2></div>
+      <p class="desc" id="modeDesc"></p>
+      <div id="modeParams"></div>
+      <div class="mode-actions" id="modeActions"></div>
+      <div class="note limit" id="limitNote" hidden>Lights amber when the 1 kHz loop rate is limiting the depth, so it won't buzz.</div>
+    </div>
+
+    <div class="card sing-card">
+      <div class="card-head">
+        <span class="mode-icon sing-icon">
+          <svg viewBox="0 0 24 24"><path d="M3 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0"/></svg>
+        </span>
+        <h2>Sing</h2>
+        <label class="switch"><input type="checkbox" id="singOn"><span></span></label>
+      </div>
+      <p class="desc">The motor hums as an effect nears the cap, rising in pitch. Works in Spring, Learn PID, End Stops, Flywheel and more.</p>
+      <div id="singParams"></div>
+      <label class="check"><input type="checkbox" id="singAudio"> Play the tone through the PC speakers (simulator)</label>
+      <div class="note" id="singNA" hidden>Sing isn't used in this mode.</div>
+    </div>
+
+  </aside>
+</main>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+<script src="live.js"></script>
+</body>
+</html>

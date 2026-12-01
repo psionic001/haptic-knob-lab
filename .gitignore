@@ -1,0 +1,14 @@
+# machine- and drive-specific, never shared
+live/drive_units.json
+live/drive_changes.json
+live/recordings/
+live/logs/
+# backups and generated files
+*.bak*
+__pycache__/
+*.pyc
+live/tools/parity_js_out.json
+*.tmp
+# private: correspondence and backups, never pushed
+outreach/
+_private/

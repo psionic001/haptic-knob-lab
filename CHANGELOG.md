@@ -1,0 +1,73 @@
+# Changelog
+
+All dates 2026. "Bench" means tested on the real servo; "simulator" means the simulator, mock and fake drive only.
+[DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
+
+## v0.3.8 (2 Dec): first public release
+- Public README with the build story, safety rules and quick start; this changelog; the development process.
+- Print settings in [HARDWARE.md](HARDWARE.md).
+
+## v0.3.7 (2 Dec; simulator)
+- STEPPERONLINE motor badge next to the title. Hover or Tab to it for the kit, drive, motor, key specs and a product link.
+- Stage 1 reads the drive's model numbers (U42.10 drive, U42.11 motor). The drive reports the motor only as a
+  number, and the manual has no table of names, so names are added as real drives are read.
+- Parts list ([HARDWARE.md](HARDWARE.md)) and the 3D-print files (STEP).
+
+## v0.3.6 (21 Nov; simulator)
+- Drag and Non-Newtonian: no more rumble at the end of big, fast strokes. They now only let go at once when
+  flung (8-16 rad/s), and unload more gently otherwise.
+- **Full-power unlock** on the Safety panel, with a warning: up to 100 % of rated torque in the 12 effects that
+  stay stable there. Never saved.
+- Torque-filter (C01.03) test: 200 or 400 Hz for one session, put back on Disconnect.
+
+## v0.3.5 (20 Nov; simulator)
+- Safe Dial opens every time, from any starting angle (it only opened once, and not after the Flywheel had
+  wound the knob ~7000°). A wobble on the edge of a number no longer scrambles it.
+
+## v0.3.4 (20 Nov; simulator)
+- Drag rumbled at every stroke end: its hold let go in 3 ms steps and the knob bounced at ~30 Hz.
+  Now it eases off gently while the hand eases off.
+
+## v0.3.3 (19 Nov; simulator, after a bench session)
+- Light-finger rumble in Drag and Gear Backlash (caused by v0.3.2's on/off energy check) fixed with a softer
+  design. Gear Backlash tooth clack; stronger load drag; gears never drawn overlapping.
+- Safe Dial's lock click did nothing on a real drive (the server dropped the command). Fixed, and a test now
+  checks every command the page can send.
+
+## v0.3.2 (19 Nov; simulator, after a bench session)
+- **Found: the drive's "switched off by itself" was this app.** After one lost frame it sent "shutdown".
+  It now resends the last frame.
+- One-button ENABLE after the bring-up wizard.
+- Flywheel at 0 % friction keeps spinning, and the knob matches the screen. Real gear teeth on Gear Backlash.
+
+## v0.3.1 (19 Nov; simulator, after a bench session)
+- **Safety fix:** changing effect while the knob spun fast could run the new effect away. Torque now stays off
+  until the knob slows below 5 rpm.
+- Non-Newtonian lock-up chatter, Magnet after a full turn, steadier readouts, Flywheel picture follows the knob,
+  Safe Dial rebuilt with proper combination rules.
+
+## v0.3.0 (19 Nov; simulator)
+- Drag rebuilt as "honey" (a stiff spring in series with a thick fluid, no spring-back); new Non-Newtonian.
+- **Drone Arm:** hold one arm of a virtual drone and tune its PID by feel. Crash = torque off.
+- Five new effects: Menu List, Radio Tuner, Bungee, Gear Backlash, Safe Dial.
+- C06.20 runaway protection is always off for the session and put back on Disconnect.
+- The A6 fault table is built straight from the manufacturer's manual.
+
+## v0.2.x (18-19 Nov; first bench sessions)
+- v0.2.15: experimental speed mode (later hidden).
+- v0.2.14: Learn PID integral wind-up fixed; the simulator gets the measured motor friction.
+- v0.2.12: MIT licence; Drag up to 200 %.
+- v0.2.11: Click sharpness for Notches, Rotary Switch and Ratchet.
+- v0.2.7-v0.2.10: one Start button after the wizard; effects start at full strength straight away; the page
+  reloads itself when the server restarts.
+- v0.2.6: Magnet Ends can't park in the middle.
+- v0.2.5: Non-Newtonian buzz fix.
+- v0.2.4: clean Disconnect (no ErC1.2 fault) by following the known-good EtherCAT shutdown order.
+- v0.2.3: **measured** the drive's ~4 ms response delay from a recording; the simulator now includes it and
+  every effect's limits were reset around it.
+- v0.2.2: settings ledger with verified put-back, 1 kHz recorder and black box, torque meter, bring-up wizard.
+- v0.2.1: first session on the real drive.
+- v0.2: live link to the drive (three stages), fake drive, Python copy of the maths, tests.
+
+## v0.1 (17-18 Nov; simulator)
+- Simulator with 12 effects plus Sing, and the safety rules.

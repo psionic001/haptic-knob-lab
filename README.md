@@ -1,0 +1,119 @@
+# Haptic Knob Lab
+
+Turn one EtherCAT servo into a programmable force-feedback knob. Turn it by hand and feel notches, end stops,
+springs, honey-thick drag, a coasting flywheel, a safe you can crack by feel, and more. 19 effects, all in a browser page.
+
+Built and tested on a **STEPPERONLINE A6 Series 750 W EtherCAT servo kit (A6-EC750H2B1-M17)**.
+Parts list: [HARDWARE.md](HARDWARE.md).
+
+![Haptic Knob Lab](screenshots/haptic-knob-lab.png)
+
+> **⚠ This drives a real servo motor.** It's an experimental demo, tested on one drive under Windows 11.
+> Linux and Raspberry Pi are untested. Read [READ-ME-FIRST.md](READ-ME-FIRST.md) before you connect a drive,
+> keep the motor clamped with only a small knob on the shaft, and keep the drive's mains switch within reach.
+> You use it at your own risk (see the MIT licence).
+
+## The story
+
+I was building a 6-DOF motion simulator and waiting for parts to arrive. Six of these servos were already
+here, so I put one on the bench, printed a bracket and a knob, and asked: what else can this motor do?
+
+Over five days, 17 to 21 November 2026, it became this app. I'm not a programmer. I built it by directing
+AI coding assistants in plain English, testing every change on the bench motor, recording what I felt and
+feeding that back. [DEVELOPMENT.md](DEVELOPMENT.md) describes that loop: how each bug was caught, reproduced
+in the simulator, fixed and checked again on the real motor. [CHANGELOG.md](CHANGELOG.md) has every version.
+
+It turned out to be a good teaching tool too. You can feel torque control, damping and PID tuning with your
+own hand, and learn EtherCAT on an ordinary PC with no PLC.
+
+## What you can feel
+
+| Effect | | Effect | |
+|---|---|---|---|
+| **Free** | No effect | **Ratchet** | Do up a nut |
+| **Set Position** | Place it, press SET | **Texture** | Gritty, bumpy |
+| **Drag** | Stir thick honey | **Flywheel** | Spin it, it coasts |
+| **Non-Newtonian** | Slow is easy, fast is hard | **Menu List** | Positions with ends |
+| **Spring** | Returns to zero | **Radio Tuner** | Find the stations |
+| **Learn PID** | P, I and D exposed | **Bungee** | Slack, then stretch |
+| **Drone Arm** | Tune a virtual drone's PID by hand | **Gear Backlash** | Loose gears, real load |
+| **Notches** | Even clicks | **Safe Dial** | Crack the combination |
+| **Rotary Switch** | Snap positions | **End Stops** | Walls at each end |
+| **Magnet Ends** | Sticks to each end | | |
+
+Every effect has sliders. A **Sing** option makes the motor hum, rising in pitch as an effect nears the torque cap.
+
+## Try it without hardware
+
+Download the repo and double-click `app/index.html`. It opens a simulator: a virtual motor you turn with the
+mouse, with the same maths and safety rules as the real thing. Nothing else is needed.
+
+## Run it on a real drive (Windows)
+
+You need:
+- the servo kit, wired and powered (see [HARDWARE.md](HARDWARE.md));
+- a Windows PC with a spare wired Ethernet port, used only for the drive;
+- [Python 3.12](https://www.python.org/) with `pip install pysoem`, and [Npcap](https://npcap.com/).
+
+Then:
+1. Read [READ-ME-FIRST.md](READ-ME-FIRST.md).
+2. Close any other EtherCAT program (only one program can own the port).
+3. Double-click `Start Haptic Knob Lab LIVE.bat`. A small server starts on this PC only (http://127.0.0.1:8794)
+   and the app opens in your browser.
+4. The first time, the **Drive link** panel offers a **bring-up wizard**. It walks you through each stage below,
+   one step at a time, ending with first torque at a 5 % cap.
+
+## How it works
+
+The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem). It connects in three stages:
+
+| Stage | What is sent to the drive | Can the motor make torque? |
+|---|---|---|
+| **1 Look** | Reads only: position, status, a few settings. | No. |
+| **2 Listen** | The 1 kHz link in SAFE-OP. The app runs its maths in "shadow": turn the knob and the gauges show what it would send. | No. The drive ignores outputs in SAFE-OP. |
+| **3 Feel** | OP: torque and torque limits every 1 ms. | Only after ENABLE **and** a hand turning the knob 1°. |
+
+### Safety rules
+
+- **Torque cap:** 50 % of rated (about 1.2 N·m) unless you tick the full-power unlock on the Safety panel. That
+  allows up to 100 % in the 12 effects that stay stable there; it's never saved, so every page load starts at 50 %.
+  The drive's own torque limits are set to the cap every cycle.
+- **No torque until you turn the knob** (1°) after ENABLE or a mode change.
+- **Speed limits:** the motor may resist at any speed but only push below a set speed; overspeed trip;
+  a sustained-oscillation cut.
+- **STOP button or Space bar:** zero torque, power stage off.
+- **Exactly one EtherCAT device** on the cable, or nothing starts. It can never drive a whole machine.
+- **Keep the app in front:** if its tab is hidden or the screen stops updating for 0.5 s, the drive stops.
+- **Lost frames, PC stalls, encoder jumps, drive faults:** all stop the drive.
+- **One drive setting changes while it runs:** C06.20 runaway protection is switched off, because a hand turning
+  against the motor trips it. The original value is recorded first and put back on Disconnect. A-series drives
+  keep settings written over EtherCAT after a power cycle, so if the put-back ever fails, the app shows a
+  **Put back drive settings** button at the next connection.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `app/` | The page: effects maths and safety rules (`engine.js`), screen (`app.js`), Drive link panel (`live.js`). |
+| `live/` | The live link: server (`server.py`), 1 kHz worker (`rt_worker.py`), EtherCAT and a fake drive (`drive_link.py`), Python copy of the effects maths (`hk_engine.py`), A6 fault table from the manual (`a6_faults.json`). |
+| `live/tools/` | Tests and studies (below). |
+| `3D-print-files/` | Motor bracket (80 mm flange) and knob, as STEP files. |
+
+## Tests (no hardware needed)
+
+From the `live` folder:
+
+| Command | Checks |
+|---|---|
+| `python tools/fake_e2e.py` | The whole live pipeline against a fake drive: stages, gates, shadow mode, enable, heartbeat, faults, stalls, lost frames, overspeed, STOP, cap. |
+| `python tools/mock_ecat_test.py` | The real EtherCAT code against a mock: setup order, stage 1 writes nothing, settings recorded and put back, refuses more than one device. |
+| `python tools/parity_test.py` | The Python and JavaScript maths give the same torque every millisecond in 44 scenarios. Needs Node.js (`node` on the PATH, or set `HK_NODE`). |
+| `python tools/delay_study.py` | Every effect with the measured 4 ms link delay: does anything buzz? |
+| Other `*_study.py` / `*_test.py` | Focused checks: strokes, light touch, easing off, flywheel, drone, safe dial, mode change while spinning. |
+
+## Licence and credit
+
+MIT licence, © 2026 psionic001 ([LICENSE](LICENSE)). Use it, change it, share it; keep the copyright notice.
+Third-party parts (pysoem, SOEM, Npcap) are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Servo hardware: [STEPPERONLINE](https://www.omc-stepperonline.com/).

@@ -1,0 +1,1165 @@
+"""
+Haptic Knob Lab - controller (Python port of app/engine.js).
+
+This is the code that runs the real motor. It must stay line-for-line equivalent to
+the JavaScript Controller used by the simulator; tools/parity_test.py checks that.
+Parameter ranges/defaults come from modes.json, which is generated from engine.js
+(tools/export_modes.cjs), so the two cannot drift apart.
+"""
+import json
+import math
+import os
+
+TAU = math.pi * 2
+
+
+def clamp(x, a, b):
+    return min(b, max(a, x))
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def d2r(d):
+    return d * math.pi / 180
+
+
+def r2d(r):
+    return r * 180 / math.pi
+
+
+def to_rpm(w):
+    return w * 60 / TAU
+
+
+def from_rpm(r):
+    return r * TAU / 60
+
+
+def sign(x):            # JS Math.sign
+    return (x > 0) - (x < 0)
+
+
+def lp_a(fc, dt):
+    return 1 - math.exp(-TAU * fc * dt)
+
+
+class Const:
+    # ---- HARD SAFETY CEILING (must match engine.js) ----
+    HARD_CAP_PCT = 50
+    FULL_CAP_PCT = 100         # v0.3.6 full-power unlock (see engine.js)
+    FULL_CAP_MODES = ('free', 'endstop', 'flywheel', 'magnet', 'ratchet', 'switch', 'texture', 'menu', 'bungee', 'safe',
+                      'pid', 'drone')
+    # ----------------------------------------------------
+    RATED_NM = 2.39
+    PEAK_NM = 8.36
+    KT = 0.52
+    R_PHASE = 0.47
+    COUNTS_PER_REV = 131072
+    J_ROTOR = 1.77e-4
+    J_KNOB = 0.36e-4
+    TORQUE_FILTER_HZ = 112     # bench drive C01.03 (simulator only)
+    MAGNET_SNAP_RPM = 40       # Magnet Ends: the pull never drives the knob faster than this (fast impacts on the wall oscillated)
+    SIM_DELAY_TICKS = 3        # extra cycles before the drive acts; with the filter ~4 ms, as measured 18 Nov
+    TOUCH_DEG = 1.0            # touch to arm: psionic001 18 Nov, keep
+    RAMP_S = 0.5               # Spring/PID/Magnet/Flywheel (0.1 s let a released spring reach 167 rpm); see engine.js
+    SPEED_MODES = ('drag', 'nonnewt', 'pid')   # v0.2.15: can use the drive's own speed loop (CSV)
+    SPEED_TI = 0.512                           # s, C01.02 at its maximum (51200 x 0.01 ms)
+    NO_RAMP = ('drag', 'nonnewt', 'setpos', 'backlash')   # only ever resist motion: full strength at once
+    FAST_RAMP = ('notch', 'switch', 'texture', 'ratchet', 'endstop', 'menu', 'radio', 'safe')   # a fraction of a step at most: 20 ms
+    FAST_RAMP_S = 0.02
+    CLICK_HYST = 0.15          # click pulse: steps past the hump before it can fire again
+    SING_MAX_FRACTION = 0.15
+    SING_MAX_HZ = 250
+    HONEY_BACK = 0.01         # v0.3.2 (see engine.js)
+    HONEY_BACK_LEN = 0.01
+    CLACK_A = 0.5             # v0.3.3 (see engine.js)
+    CLACK_W0 = 0.3
+    CLACK_W1 = 3.0
+    HONEY_KU = 10.0           # v0.3.4 (see engine.js)
+    HONEY_TAU = 0.1
+    HONEY_W1 = 1.5
+    HONEY_W2 = 3.0
+    HONEY_W1_DRAG = 8.0       # v0.3.6 (see engine.js)
+    HONEY_W2_DRAG = 16.0
+    HONEY_KU_DRAG = 8.0
+    HONEY_DZ = 1.3            # v0.3.3 (see engine.js)
+    NN_RELAX_S = 0.3
+    FLY_KC = 2.5
+    FLY_WD = 1.4
+    FLY_WD_DB = 0.02
+    SWITCH_RPM = 20
+    HONEY_W_REF = 1.0
+    HONEY_K = 2.0             # v0.3.3, was 4 (see engine.js)
+    FLY_FF = 0.03
+    FLY_DEADBAND = 0.06
+    FLY_HAND_S = 0.5
+    DRONE_U = 0.6
+    DRONE_KC = 2.5
+    DRONE_CD = 0.5
+
+    def __init__(self, loop_hz=1000, counts_per_rev=131072):
+        self.LOOP_HZ = loop_hz
+        self.DT = 1.0 / loop_hz
+        self.COUNTS_PER_REV = counts_per_rev
+        self.J = self.J_ROTOR + self.J_KNOB
+        # Limits set by the DRIVE's delay, measured 18 Nov 2026 on the bench A6: its torque arrives
+        # ~4 ms after the command (55 Hz buzz = 1/(4 x delay)). The old 1 ms figures buzzed.
+        self.DELAY_S = 0.0045
+        self.C_STABLE = 0.4 * math.pi * self.J / self.DELAY_S      # N.m/(rad/s), ~0.06 (half the simulator's edge)
+        self.I_BAND = math.radians(10)   # Learn PID: I builds up only within +/-10 deg of zero (v0.2.14)
+        self.K_STABLE = 5.0      # N.m/rad: stiffest slope that stayed quiet in the simulator with the 4 ms delay
+                                 # and half the seal friction (was 19 for a 1 ms delay)
+
+    def settle_damp(self, K, w):
+        return min(2 * 0.5 * math.sqrt(max(K, 0) * self.J), self.C_STABLE) / (1 + (w / 10) ** 2)
+
+
+def spring_full_deg(stiff):
+    return 1800 * math.pow(30 / 1800, stiff / 100)
+
+
+def _hash(i):
+    x = math.sin(i * 127.1 + 311.7) * 43758.5453
+    return 2 * (x - math.floor(x)) - 1
+
+
+def noise(u):
+    i = math.floor(u)
+    f = u - i
+    s = f * f * (3 - 2 * f)
+    return lerp(_hash(i), _hash(i + 1), s)
+
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(_HERE, 'modes.json'), encoding='utf-8') as fh:
+    SPEC = json.load(fh)
+MODE_BY_ID = {m['id']: m for m in SPEC['modes']}
+SING_MODES = set(SPEC['singModes'])
+
+
+def defaults(params):
+    return {p['k']: p['def'] for p in params}
+
+
+def sanitize(params_spec, values):
+    """Clamp incoming values to the ranges defined in engine.js. Unknown keys are dropped."""
+    out = {}
+    for p in params_spec:
+        v = values.get(p['k'], p['def'])
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            v = p['def']
+        if p.get('type') == 'choice':
+            allowed = [o['v'] for o in p['options']]
+            v = v if v in allowed else p['def']
+        else:
+            v = clamp(v, p['min'], p['max'])
+        out[p['k']] = v
+    return out
+
+
+class State:
+    def __init__(self):
+        self.integ = 0.0
+        self.wv = 0.0
+        self.wvAngle = None
+        self.fh = 0.0
+        self.nx = 0.0
+        self.pid = {'p': 0.0, 'i': 0.0, 'd': 0.0}
+        self.anchor = None
+        self.nut = 0.0
+        self.tooth = 0
+        self.clickIdx = None
+        self.pulseLeft = 0
+        self.pulseN = 0
+        self.pulseDir = 0
+        self.pulseA = 0.0
+        self.e = 0.0
+        self.eB = 0.0
+        self.gc = 0
+        self.hq = None
+        self.pE = 0.0
+        self.pS = 0.0
+        self.ga = None
+        self.db = None
+        self.dw = 0.0
+        self.du = 0.0
+        self.di = 0.0
+        self.crash = False
+        self.wob = 0
+        self.wsg = 0
+        self.wlast = 0.0
+        self.wE = 0.0
+        self.wprev = 0.0
+        self.menuIdx = 0
+        self.station = 0
+        self.safeU = None
+        self.safeStage = 0
+        self.safeBack = 0.0
+        self.safeOpen = False
+        self.safeExt = 0.0
+        self.safeDir = 0
+        self.safeRun = 0.0
+        self.safeNum = 0
+        self.safeVis = 0
+        self.safeVisU = None
+
+
+def pulse_fire(st, sharp, direction, cap):
+    """Click pulse (see engine.js): open-loop doublet, 8 ms soft .. 2 ms sharp."""
+    x = sharp / 100
+    st.pulseN = 2 * int(_js_round(4 - 3 * x))
+    st.pulseLeft = st.pulseN
+    st.pulseDir = direction
+    st.pulseA = cap * (0.3 + 0.5 * x)
+
+
+def pulse_torque(st):
+    if st is None or not st.pulseLeft > 0:
+        return 0.0
+    i = st.pulseN - st.pulseLeft
+    st.pulseLeft -= 1
+    return (-1 if i < st.pulseN / 2 else 1) * st.pulseDir * st.pulseA
+
+
+def detent_click(C, st, sharp, u, cap):
+    if st is None or not sharp > 0:
+        return
+    if st.clickIdx is None:
+        st.clickIdx = math.floor(u + 0.5)
+        return
+    h = 0.5 + C.CLICK_HYST
+    if u > st.clickIdx + h:
+        st.clickIdx = math.floor(u + 0.5)
+        pulse_fire(st, sharp, 1, cap)
+    elif u < st.clickIdx - h:
+        st.clickIdx = math.floor(u + 0.5)
+        pulse_fire(st, sharp, -1, cap)
+
+
+def pid_gains(C, p):
+    """Learn PID gains, shared by the torque and speed-loop versions."""
+    kp = (p['p'] / 100) ** 1.5 * 0.8 * C.K_STABLE
+    ki = (p['i'] / 100) * 40
+    return kp, ki
+
+
+def pid_integrate(C, th, cap, st, kp, ki):
+    """Learn PID I term (v0.2.14 rules): builds only near zero, drains elsewhere and after crossing."""
+    if st is None:
+        return 0.0
+    if ki > 0:
+        if abs(th) < C.I_BAND:
+            st.integ += th * C.DT
+        else:
+            st.integ *= 1 - C.DT / 0.1
+        if th * st.integ < 0:
+            st.integ *= 1 - C.DT / 0.05
+        lim = 0.25 * cap / max(kp * ki, 1e-6)
+        st.integ = clamp(st.integ, -lim, lim)
+    else:
+        st.integ = 0.0
+    return -kp * ki * st.integ
+
+
+def speed_command(C, mid, p, th, w, cap, st, Kv, ramp, lim_rpm):
+    """v0.2.15 speed mode (CSV). The drive's speed loop resists any speed with Kv (N.m per rad/s),
+    inside the drive with almost no delay. We set how much of that is felt by sending a target speed:
+    vt = (1 - D/Kv) * w  gives damping D (0 .. Kv), and a P/I torque T is added as T/Kv.
+    Returns (vt in rad/s, the damping D in use)."""
+    tpi = 0.0
+    if mid == 'drag':
+        D = Kv * min(1.0, p['amount'] / 200)
+    elif mid == 'nonnewt':
+        # cornflour: thin when stirred slowly, nearly solid once past the thickening speed
+        Db = Kv * 0.25 * p['base'] / 100
+        Dt = max(Db, Kv * p['thick'] / 100)
+        vth = from_rpm(lerp(150, 15, p['shock'] / 100))
+        x = (abs(w) / vth) ** 4
+        D = Db + (Dt - Db) * x / (1 + x)
+    else:
+        kp, ki = pid_gains(C, p)
+        D = Kv * p['d'] / 100
+        i_t = pid_integrate(C, th, cap, st, kp, ki)
+        tpi = -kp * th + i_t
+        if st is not None:
+            st.pid = {'p': -kp * th, 'i': i_t, 'd': -D * w}
+    D = min(D, Kv) * ramp
+    lim = from_rpm(lim_rpm)
+    vt = (1 - D / Kv) * w + clamp(ramp * tpi / Kv, -lim, lim)
+    return vt, D
+
+
+def honey(C, st, key, w, K, Tc, c, Tmax, w1=None, w2=None, ku=None):
+    """v0.3 honey element: stiff spring in series with a yield + viscous fluid (see engine.js).
+    v0.3.2: unloads per angle moved back (not per time), plus a damper across the spring."""
+    e0 = getattr(st, key) or 0.0
+    e = e0 + w * C.DT
+    drop = 0.0
+    b = getattr(st, key + 'B', 0.0) or 0.0
+    b = min(2 * C.HONEY_BACK, b + abs(w) * C.DT) if w * e < 0 else max(0.0, b - abs(w) * C.DT)
+    setattr(st, key + 'B', b)
+    if w * e < 0 and b > C.HONEY_BACK:          # v0.3.4: gentle let-go while a hand eases off (see engine.js)
+        full = abs(e) * (1 - math.exp(-abs(w) * C.DT / C.HONEY_BACK_LEN))
+        w1 = C.HONEY_W1 if w1 is None else w1
+        w2 = C.HONEY_W2 if w2 is None else w2
+        sf = clamp((abs(w) - w1) / (w2 - w1), 0, 1)
+        ku = C.HONEY_KU if ku is None else ku
+        d = min(full, ku / K * abs(w) * C.DT + sf * full)
+        d = min(abs(e), d + abs(e) * (1 - math.exp(-C.DT / C.HONEY_TAU)))
+        drop = sign(e) * d
+        e -= drop
+    f = K * abs(e)
+    if f > Tc:
+        x = (f - Tc) * math.exp(-K * C.DT / c) if c > 1e-9 else 0.0
+        e = sign(e) * (Tc + x) / K
+    em = Tmax / K
+    e = clamp(e, -em, em)
+    setattr(st, key, e)
+    D = min(C.HONEY_DZ * math.sqrt(K * C.J), C.C_STABLE)
+    # v0.3.3: no passivity cut (see engine.js)
+    return clamp(-K * e - D * (e - e0 + drop) / C.DT, -Tmax, Tmax)
+
+def safe_step(st, p, u, cap):
+    """v0.3.1 Safe Dial combination (see engine.js safeStep)."""
+    H = 1.5                       # v0.3.5 (see engine.js)
+
+    def mod(n):
+        return n % 100
+
+    def near(a, b):
+        return min(mod(a - b), mod(b - a)) <= 1
+
+    n1 = mod(math.floor(p['n1'] + 0.5))
+    n2 = mod(math.floor(p['n2'] + 0.5))
+    n3 = mod(math.floor(p['n3'] + 0.5))
+    num = math.floor(u + 0.5)
+    if st.safeU is None:
+        st.safeU = u
+        st.safeExt = u
+        st.safeDir = 0
+        st.safeRun = 0.0
+        st.safeNum = num
+        st.safeVisU = None
+        return
+    st.safeU = u
+    if st.safeDir == 0:
+        if abs(u - st.safeExt) > H:
+            st.safeDir = sign(u - st.safeExt)
+            st.safeRun = abs(u - st.safeExt)
+            st.safeExt = u
+    elif (u - st.safeExt) * st.safeDir > 0:
+        st.safeRun += abs(u - st.safeExt)
+        st.safeExt = u
+    elif (st.safeExt - u) * st.safeDir > H:
+        at = mod(math.floor(st.safeExt + 0.5))
+        was = st.safeDir
+        if st.safeStage == 0:
+            if was > 0 and st.safeRun >= 300 - H and near(at, n1):
+                st.safeStage = 1
+                st.safeVis = 0
+                st.safeVisU = None
+        elif st.safeStage == 1 and was < 0 and st.safeVis == 2 and near(at, n2):
+            st.safeStage = 2
+        else:
+            st.safeStage = 0
+            st.safeVis = 0
+            st.safeVisU = None
+        st.safeDir = -was
+        st.safeRun = abs(u - st.safeExt)
+        st.safeExt = u
+    k = 0
+    while k < 8 and st.safeNum != num:
+        k += 1
+        d = sign(num - st.safeNum)
+        st.safeNum += d
+        n = mod(st.safeNum)
+        if st.safeStage == 0 and d > 0 and n == n1 and st.safeRun >= 300 - H:
+            pulse_fire(st, 100, -d, cap)
+        elif st.safeStage == 1 and d < 0 and n == n2 and (st.safeVisU is None or st.safeVisU - u > 50):
+            st.safeVis += 1
+            st.safeVisU = u
+            pulse_fire(st, 100, -d, cap)
+        elif st.safeStage == 2 and d > 0 and n == n3:
+            st.safeOpen = True
+            st.safeStage = 0
+            st.safeVis = 0
+            pulse_fire(st, 100, -d, cap)
+    if st.safeNum != num:
+        st.safeNum = num
+
+
+def honey_steady(w, Tc, c, Tmax):
+    return -sign(w) * min(Tmax, (Tc if abs(w) > 1e-6 else 0.0) + c * abs(w))
+
+
+DRONES = {1: (110, 5, 8, 0.65), 2: (160, 7, 5, 0.95), 3: (250, 10, 3.5, 3.0), 4: (650, 30, 2.2, 20)}
+
+
+def drone_body(C, p):
+    d = DRONES.get(p['preset']) or (p['arm'], p['prop'], p['twr'], p['mass'])
+    L = d[0] / 1000
+    prop = d[1]
+    m = d[3]
+    pl = p['payload']
+    twr = d[2] * m / (m + pl)
+    alpha = max(1.0, 0.5 * twr * 9.81 / L)
+    tauM = 0.012 * math.pow(prop / 5, 1.3)
+    Jb = C.DRONE_U / alpha
+    tp = C.DRONE_U * 0.4 * pl / max(0.5, twr * (m + pl))
+    return {'L': L, 'prop': prop, 'twr': twr, 'alpha': alpha, 'tauM': tauM, 'Jb': Jb, 'tp': tp}
+
+
+def drone_gains(p):
+    return (0.01 * math.pow(1000, p['p'] / 100) if p['p'] > 0 else 0.0,
+            0.01 * math.pow(1000, p['i'] / 100) if p['i'] > 0 else 0.0,
+            0.001 * math.pow(1000, p['d'] / 100) if p['d'] > 0 else 0.0)
+
+
+def mode_torque(C, mid, p, th, w, a, cap, st):
+    """Same as modeTorque() in engine.js. Returns (T, limited)."""
+    T = 0.0
+    limited = False
+    if mid == 'free':
+        pass
+    elif mid == 'setpos':
+        Tm = (p['drag'] / 100) * 0.35 * cap
+        T = -Tm * math.tanh(w / max(0.4, Tm / C.C_STABLE))
+    elif mid == 'drag':
+        Tc = (p['grip'] / 100) * cap
+        c = cap * math.pow(p['amount'] / 200, 1.5) / C.HONEY_W_REF
+        if st is None:
+            T = honey_steady(w, Tc, c, cap)
+        else:
+            T = honey(C, st, 'e', w, C.HONEY_K, Tc, c, cap, C.HONEY_W1_DRAG, C.HONEY_W2_DRAG, C.HONEY_KU_DRAG)
+    elif mid == 'nonnewt':
+        cb = cap * 0.3 * (p['base'] / 100) / C.HONEY_W_REF
+        cj = max(cb, cap * 3 * (p['thick'] / 100) / C.HONEY_W_REF)
+        vth = from_rpm(lerp(150, 15, p['shock'] / 100))
+        x = math.pow(abs(w) / vth, 4)
+        if st is not None:
+            st.nx = max(x, (st.nx or 0.0) * math.exp(-C.DT / C.NN_RELAX_S))
+            x = st.nx
+        c = cb + (cj - cb) * x / (1 + x)
+        if st is None:
+            T = honey_steady(w, 0.0, c, cap)
+        else:
+            T = honey(C, st, 'e', w, C.HONEY_K, 0.0, c, cap, C.HONEY_W1_DRAG, C.HONEY_W2_DRAG, C.HONEY_KU_DRAG)
+    elif mid == 'spring':
+        k = cap / d2r(spring_full_deg(p['stiff'])) if p['stiff'] > 0 else 0.0
+        if k > C.K_STABLE:
+            k = C.K_STABLE
+            limited = True
+        P = (p['preload'] / 100) * cap
+        pre = P * math.tanh(th / max(d2r(1.5), P / max(C.K_STABLE - k, 0.5)))
+        c = min(2 * 0.75 * math.sqrt(k * C.J), C.C_STABLE)
+        T = clamp(-k * th - pre, -cap, cap) - c * w
+    elif mid == 'pid':
+        kp, ki = pid_gains(C, p)
+        kd = (p['d'] / 100) * 0.8 * C.C_STABLE
+        # v0.2.14 (psionic001: I = 1 % overshoots and takes ages to come back): I builds only near zero,
+        # so holding the knob away doesn't wind it up; drains elsewhere and after crossing zero.
+        i_term = pid_integrate(C, th, cap, st, kp, ki)
+        p_t = -kp * th
+        d_t = -kd * w
+        T = p_t + i_term + d_t
+        if st is not None:
+            st.pid = {'p': p_t, 'i': i_term, 'd': d_t}
+    elif mid == 'notch':
+        s = d2r(p['step'])
+        A = (p['depth'] / 100) * cap
+        kmax = C.K_STABLE * s / TAU
+        if A > kmax:
+            A = kmax
+            limited = True
+        T = -A * math.sin(TAU * th / s) - C.settle_damp(A * TAU / s, w) * w
+        detent_click(C, st, p['sharp'], th / s, cap)
+        T += pulse_torque(st)
+    elif mid == 'switch':
+        s = TAU / p['n']
+        A = (p['snap'] / 100) * cap
+        shape = 2
+        kmax = 0.5 * C.K_STABLE * s * math.tanh(shape) / (TAU * shape)   # half: see engine.js
+        if A > kmax:
+            A = kmax
+            limited = True
+        T = (-A * math.tanh(shape * math.sin(TAU * th / s)) / math.tanh(shape)
+             - C.settle_damp(A * shape * TAU / (s * math.tanh(shape)), w) * w)
+        detent_click(C, st, p['sharp'], th / s, cap)
+        T += pulse_torque(st)
+    elif mid == 'endstop':
+        R = d2r(p['range'])
+        W = (p['tension'] / 100) * cap
+        cu = d2r(p['cushion'])
+        if W > 0 and 1.5 * W / cu > C.K_STABLE:
+            cu = 1.5 * W / C.K_STABLE
+            limited = True
+        pen = abs(th) - (R - cu)
+        if pen > 0:
+            f = min(1.0, (pen / cu) ** 1.5)
+            T = -sign(th) * W * f
+            if sign(w) == sign(th):
+                T -= 0.5 * C.C_STABLE * f * w
+            T -= C.settle_damp(1.5 * W / cu, w) * w
+            past = abs(th) - R
+            if past > 0:
+                T -= sign(th) * (cap - W) * min(1.0, past / d2r(10))
+    elif mid == 'magnet':
+        th -= TAU * math.floor((th + math.pi) / TAU)
+        R = d2r(p['range'])
+        A = (p['pull'] / 100) * 0.6 * cap
+        lam = d2r(p['reach']) / 2
+        if A > 0 and A / lam > C.K_STABLE:
+            lam = A / C.K_STABLE
+            limited = True
+        x = clamp(th, -R, R)
+        # nearer magnet's pull + a steady push outside the middle deadband (it can't park mid-way); none inside
+        ax = abs(x)
+        D = min(d2r(p['dead']), 0.8 * R)
+        Fmax = C.K_STABLE * d2r(4)      # wall is only K_STABLE stiff: rest at most ~4 deg past the end
+        Pf = min(max(0.2 * cap, min(0.05, 0.5 * cap)), 0.5 * Fmax) if A > 0 else 0.0
+        if A + Pf > Fmax:
+            A = max(0.0, Fmax - Pf)
+            limited = True
+        xr = max(d2r(1), (Pf + A * math.exp(-(R - D) / lam)) / C.K_STABLE)
+        T = sign(x) * (A * math.exp(-(R - ax) / lam) + Pf) * math.tanh((ax - D) / xr) if ax > D else 0.0
+        pen = abs(th) - R
+        if pen > 0:
+            sg = sign(th)
+            cu = (A + Pf + cap) / C.K_STABLE
+            T -= sg * (A + Pf + cap) * min(1.0, pen / cu) + 0.8 * C.C_STABLE * w
+        else:
+            T -= 0.4 * C.C_STABLE * math.exp(-(R - abs(x)) / lam) * w
+    elif mid == 'ratchet':
+        direction = p['dir']
+        s = d2r(p['step'])
+        K = C.K_STABLE
+        turns = st.nut / TAU if st is not None else 0.0
+        Tn = min(cap, (p['tension'] / 100) * cap * (1 + (p['build'] / 100) * min(turns / 3, 1)))
+        Ac = (p['click'] / 100) * 0.4 * Tn
+        if Ac / s > K:
+            Ac = K * s
+            limited = True
+        t_nut = 0.0
+        t_click = 0.0
+        slid = False
+        if st is None:
+            if w * direction > 0:
+                t_nut = -direction * Tn
+            else:
+                ph = math.fmod(-direction * th / s, 1.0)
+                if ph < 0:
+                    ph += 1
+                t_click = direction * Ac * ph
+        else:
+            if st.anchor is None:
+                st.anchor = th
+                st.tooth = 0
+            e = th - st.anchor
+            if direction * e > Tn / K:
+                na = th - direction * Tn / K
+                st.nut += abs(na - st.anchor)
+                st.anchor = na
+                e = th - na
+                slid = True
+            d = -direction * e
+            if d > 0:
+                k = math.floor(d / s)
+                if k < st.tooth:
+                    st.anchor = th
+                    st.tooth = 0
+                    e = 0.0
+                else:
+                    if k > st.tooth and p['sharp'] > 0:
+                        pulse_fire(st, p['sharp'], -direction, cap)   # a back-off click
+                    st.tooth = k
+                    t_click = direction * Ac * (d / s - k)
+            else:
+                st.tooth = 0
+            if direction * e > 0:
+                t_nut = -K * e
+        T = t_nut + t_click - (0.0 if slid else C.settle_damp(K, w) * w) + pulse_torque(st)
+    elif mid == 'texture':
+        g = d2r(p['grain'])
+        A = (p['rough'] / 100) * 0.6 * cap
+        if 2 * A / g > C.K_STABLE:
+            A = C.K_STABLE * g / 2
+            limited = True
+        T = (A * noise(th / g) * math.tanh(abs(w) / 0.3) - 0.02 * cap * math.tanh(w / 0.3)
+             - C.settle_damp(2 * A / g, w) * w)
+    elif mid == 'flywheel':
+        r = p['dia'] / 2000
+        Jv = 0.5 * p['mass'] * r * r
+        if st is None:
+            T = -min(cap, 0.8 * C.C_STABLE * abs(w)) * sign(w)
+        elif Jv < 2e-5:
+            st.wv = w
+            T = 0.0
+        else:
+            if st.wvAngle is None:
+                st.wvAngle = th
+            cpl = 0.5 * C.C_STABLE
+            gap = st.wvAngle - th
+            if abs(C.FLY_KC * gap) > cap:
+                gap = sign(gap) * cap / C.FLY_KC
+                st.wvAngle = th + gap
+                limited = True
+            Tc = C.FLY_KC * gap + cpl * (st.wv - w)
+            if abs(Tc) > cap:
+                Tc = sign(Tc) * cap
+                limited = True
+            ff = C.FLY_FF * math.tanh(st.wv / 0.5) * clamp(3 - abs(Tc) / C.FLY_DEADBAND, 0.0, 1.0)
+            dz = sign(Tc) * max(0.0, abs(Tc) - C.FLY_DEADBAND)
+            fr = (p['fric'] / 100) * (0.04 * cap * math.tanh(st.wv / 0.5) + 0.0005 * st.wv)
+            rv = st.wv - w
+            st.fh = max(clamp(abs(Tc) / C.FLY_DEADBAND - 1, 0.0, 1.0), (st.fh or 0.0) * math.exp(-C.DT / C.FLY_HAND_S))
+            hand = st.fh
+            dmp = (hand * C.FLY_WD * math.sqrt(C.FLY_KC * Jv) * sign(rv) * max(0.0, abs(rv) - C.FLY_WD_DB * (1 - hand))) if rv * st.wv > 0 else 0.0
+            st.wv += C.DT * (-dz - fr - dmp) / Jv
+            st.wvAngle += st.wv * C.DT
+            T = clamp(Tc + ff, -cap, cap)
+    elif mid == 'drone':
+        B = drone_body(C, p)
+        kp, ki, kd = drone_gains(p)
+        Kc = C.DRONE_KC
+        if st is None:
+            T = -Kc * kp / (Kc + kp) * th
+        else:
+            if st.db is None:
+                st.db = th
+                st.dw = w
+                st.du = 0.0
+                st.di = 0.0
+                st.wlast = th
+                st.wprev = 0.0
+                st.wob = 0
+                st.wE = 0.0
+            Tcpl = Kc * (th - st.db) + C.DRONE_CD * C.C_STABLE * (w - st.dw)
+            if abs(Tcpl) > cap:
+                Tcpl = sign(Tcpl) * cap
+                limited = True
+            N = 4
+            h = C.DT / N
+            for _ in range(N):
+                err = -st.db
+                st.di = clamp(st.di + ki * err * h, -C.DRONE_U, C.DRONE_U) if ki > 0 else 0.0
+                ucmd = clamp(kp * err - kd * st.dw + st.di, -C.DRONE_U, C.DRONE_U)
+                st.du += (ucmd - st.du) * h / B['tauM']
+                st.dw += h * (st.du + Tcpl + B['tp'] - 0.002 * st.dw) / B['Jb']
+                st.db += st.dw * h
+                st.wE += Tcpl * st.dw * h
+            if not math.isfinite(st.db) or abs(st.db) > d2r(100):
+                st.crash = 'tipped past 100\u00b0'
+            sgn = sign(st.dw)
+            if sgn and st.wsg and sgn != st.wsg:
+                swing = abs(st.db - st.wlast)
+                if not (st.wE > 0):
+                    st.wob = st.wob + 1 if (swing > d2r(1) and swing >= 0.8 * st.wprev) else 0
+                st.wprev = swing
+                st.wlast = st.db
+                st.wE = 0.0
+            if sgn:
+                st.wsg = sgn
+            if st.wob >= 12 or (st.wob >= 4 and st.wprev > d2r(5)):
+                st.crash = 'wobbled out of control (lower P or raise D)'
+            st.pid = {'p': -kp * st.db, 'i': st.di, 'd': -kd * st.dw, 'body': st.db, 'u': st.du}
+            T = -Tcpl
+    elif mid == 'menu':
+        sp = d2r(p['step'])
+        top = (_js_round(p['n']) - 1) * sp
+        A = (p['snap'] / 100) * cap
+        shape = 2
+        kmax = 0.5 * C.K_STABLE * sp * math.tanh(shape) / (TAU * shape)
+        if A > kmax:
+            A = kmax
+            limited = True
+        x = clamp(th, 0.0, top)
+        T = (-A * math.tanh(shape * math.sin(TAU * x / sp)) / math.tanh(shape)
+             - C.settle_damp(A * shape * TAU / (sp * math.tanh(shape)), w) * w)
+        pen = -th if th < 0 else (th - top if th > top else 0.0)
+        if pen > 0:
+            Kw = (p['wall'] / 100) * C.K_STABLE
+            T -= sign(th - x) * min(cap, Kw * pen) + C.settle_damp(Kw, w) * w
+        if st is not None:
+            st.menuIdx = int(_js_round(x / sp))
+            detent_click(C, st, p['sharp'], x / sp, cap)
+            T += pulse_torque(st)
+    elif mid == 'radio':
+        sp = TAU / p['n']
+        k0 = int(_js_round(th / sp))
+        d = None
+        kb = 0
+        for k in range(k0 - 1, k0 + 2):
+            dk = th - (k + 0.35 * _hash(k * 7.3 + 1.1)) * sp
+            if d is None or abs(dk) < abs(d):
+                d = dk
+                kb = k
+        rr = d2r(p['reach'])
+        A = (p['lock'] / 100) * 0.6 * cap
+        if A * 1.6487 / rr > C.K_STABLE:
+            A = C.K_STABLE * rr / 1.6487
+            limited = True
+        u = d / rr
+        T = -A * u * math.exp(0.5 - 0.5 * u * u)
+        g = d2r(0.8)
+        S = (p['hiss'] / 100) * 0.4 * cap
+        if 2 * S / g > C.K_STABLE:
+            S = C.K_STABLE * g / 2
+            limited = True
+        T += (S * (1 - math.exp(-u * u)) * noise(th / g) * math.tanh(abs(w) / 0.3)
+              - C.settle_damp(max(A * 1.6487 / rr, 2 * S / g), w) * w)
+        if st is not None:
+            st.station = kb
+    elif mid == 'bungee':
+        S = d2r(p['slack'])
+        F = (p['strength'] / 100) * cap
+        L = d2r(p['stretch'])
+        if F > 0 and 2 * F / L > C.K_STABLE:
+            L = 2 * F / C.K_STABLE
+            limited = True
+        pen = abs(th) - S
+        if pen > 0 and F > 0:
+            f = min(1.0, math.pow(pen / L, 2))
+            T = -sign(th) * F * f - C.settle_damp(2 * F / L * min(1.0, pen / L), w) * w
+    elif mid == 'backlash':
+        b = d2r(p['play']) / 2
+        Tc = (p['load'] / 100) * cap
+        c = 2 * cap * (p['visc'] / 100) / C.HONEY_W_REF      # v0.3.3: linear, twice as strong (see engine.js)
+        if st is None:
+            T = honey_steady(w, Tc, c, cap)
+        else:
+            if st.ga is None:
+                st.ga = th
+            rel = th - st.ga
+            if abs(rel) > b:
+                sg = sign(rel)
+                raw = rel - sg * b
+                if not st.gc:                     # v0.3.3 clack (see engine.js)
+                    st.gc = 1
+                    if abs(w) > C.CLACK_W0:
+                        pulse_fire(st, 100, sign(w), cap)
+                        st.pulseA = cap * C.CLACK_A * min(1.0, abs(w) / C.CLACK_W1)
+                T = honey(C, st, 'e', (raw - (st.e or 0.0)) / C.DT, C.HONEY_K, Tc, c, cap)
+                st.ga = th - st.e - sg * b
+                T -= C.settle_damp(C.HONEY_K, w) * w
+            else:
+                st.e = 0.0
+                if abs(rel) < 0.5 * b:
+                    st.gc = 0
+            T += pulse_torque(st)
+    elif mid == 'safe':
+        sp = TAU / 100
+        A = (p['click'] / 100) * min(0.6 * cap, C.K_STABLE * sp / TAU)
+        if st is not None and st.safeOpen:
+            T = -0.02 * cap * math.tanh(w / 0.3)
+        else:
+            T = -A * math.sin(TAU * th / sp) - C.settle_damp(A * TAU / sp, w) * w
+            if st is not None:
+                safe_step(st, p, th / sp, cap)
+                T += pulse_torque(st)
+    return T, limited
+
+
+class Controller:
+    def __init__(self, C=None):
+        self.C = C or Const()
+        self.mode = 'free'
+        self.params = {m['id']: defaults(m['params']) for m in SPEC['modes']}
+        self.sing = dict(on=False, **defaults(SPEC['singParams']))
+        self.capPct = 5
+        self.capUnlocked = False
+        self.tripRpm = 400
+        self.selfRpm = 120
+        self.governed = False
+        self.time = 0.0
+        self.lastSign = 0
+        self.reversals = []
+        self.oscTime = 0.0
+        self.armBlockUntil = 0.0
+        self.spinBlock = False
+        self.notice = ''
+        self.noticeUntil = 0.0
+        self.state = 'disabled'
+        self.stopReason = ''
+        self.zero = 0.0
+        self.theta = 0.0
+        self.prevTheta = None
+        self.w = 0.0
+        self.wSlow = 0.0
+        self.prevWSlow = 0.0
+        self.acc = 0.0
+        self.ramp = 0.0
+        self.touchRef = 0.0
+        self.st = State()
+        self.singPhase = 0.0
+        self.singHz = 0.0
+        self.singAmp = 0.0
+        self.out = 0.0
+        self.outUnits = 0
+        self.effT = 0.0
+        self.limited = False
+        self.atCap = False
+        self.capUse = 0.0
+        self.copperW = 0.0
+        self.spd = None          # v0.2.15 speed mode: {'Kv': N.m per rad/s, 'Ti': s} or None
+        self.csv = False         # this cycle: send a target speed (CSV) instead of a torque
+        self.vt = 0.0            # target speed, rad/s, app frame
+        self.spdD = 0.0          # damping in use in speed mode (N.m per rad/s)
+
+    def set_speed_loop(self, Kv, Ti=None):
+        self.spd = {'Kv': float(Kv), 'Ti': float(Ti or self.C.SPEED_TI)} if Kv else None
+
+    # -- settings ------------------------------------------------------------
+    def cap_limit(self):
+        C = self.C
+        return C.FULL_CAP_PCT if self.capUnlocked and self.mode in C.FULL_CAP_MODES else C.HARD_CAP_PCT
+
+    def cap_eff(self):
+        return clamp(self.capPct, 0, self.cap_limit())
+
+    def cap_nm(self):
+        return self.cap_eff() / 100 * self.C.RATED_NM
+
+    def cap_units(self):
+        return int(_js_round(self.cap_eff() * 10))
+
+    def set_cap(self, pct):
+        top = self.C.FULL_CAP_PCT if self.capUnlocked else self.C.HARD_CAP_PCT
+        self.capPct = int(clamp(_js_round(float(pct)), 0, top))
+
+    def set_cap_unlock(self, on):
+        self.capUnlocked = bool(on)
+        if not on:
+            self.capPct = min(self.capPct, self.C.HARD_CAP_PCT)
+
+    def set_params(self, mid, values):
+        if mid in MODE_BY_ID:
+            self.params[mid] = sanitize(MODE_BY_ID[mid]['params'], values)
+
+    def set_sing(self, values):
+        on = bool(values.get('on', self.sing['on']))
+        self.sing = dict(on=on, **sanitize(SPEC['singParams'], {**self.sing, **values}))
+
+    # -- commands --------------------------------------------------------------
+    def enable(self):
+        if self.state in ('active', 'waiting'):
+            return
+        self.state = 'waiting'
+        self.stopReason = ''
+        self._rearm()
+
+    def stop(self, reason=''):
+        self.state = 'stopped' if reason else 'disabled'
+        self.stopReason = reason
+        self.out = 0.0
+        self.outUnits = 0
+        self.ramp = 0.0
+
+    def set_mode(self, mid):
+        if mid not in MODE_BY_ID:
+            return
+        self.mode = mid
+        self.st.nut = 0.0
+        if self.state == 'active':
+            self.state = 'waiting'
+        if abs(to_rpm(self.w)) > self.C.SWITCH_RPM:
+            self.spinBlock = True
+            self.notice = 'Mode changed while the knob was spinning: torque stays off until it stops.'
+            self.noticeUntil = self.time + 6
+        self._rearm()
+        if mid == 'safe':
+            self.lock_safe()                  # v0.3.5: a fresh, locked dial under one turn
+
+    def set_zero(self):
+        self.zero = self.theta
+        self.st.integ = 0.0
+
+    def reset_i(self):
+        self.st.integ = 0.0
+        self.st.di = 0.0
+
+    def new_nut(self):
+        self.st.nut = 0.0
+        self.st.anchor = None
+
+    def lock_safe(self):
+        self.st.safeOpen = False
+        self.st.safeStage = 0
+        self.st.safeBack = 0.0
+        self.st.safeU = None
+        self.st.safeVis = 0
+        self.st.safeVisU = None
+        # v0.3.5: drop whole turns so the dial starts under one rotation (see engine.js)
+        if isinstance(self.theta, (int, float)) and isinstance(self.zero, (int, float)):
+            r = self.theta - self.zero
+            self.zero = self.theta - (r - math.floor(r / TAU) * TAU)
+
+    def _rearm(self):
+        self.touchRef = self.theta
+        self.ramp = 0.0
+        self.st.integ = 0.0
+        self.st.wv = self.w
+        self.st.wvAngle = None
+        self.st.fh = 0.0
+        self.st.nx = 0.0
+        self.singPhase = 0.0
+        self.st.anchor = None
+        self.st.clickIdx = None
+        self.st.pulseLeft = 0
+        self.st.e = 0.0
+        self.st.eB = 0.0
+        self.st.gc = 0
+        self.st.hq = None
+        self.st.pE = 0.0
+        self.st.pS = 0.0
+        self.st.ga = None
+        self.st.db = None
+        self.st.dw = 0.0
+        self.st.du = 0.0
+        self.st.di = 0.0
+        self.st.crash = False
+        self.st.safeU = None
+        self.st.wob = 0
+        self.st.wsg = 0
+        self.st.wlast = 0.0
+        self.st.wE = 0.0
+        self.st.wprev = 0.0
+
+    # -- the 1 kHz cycle -------------------------------------------------------
+    def tick(self, counts):
+        C = self.C
+        th = counts * TAU / C.COUNTS_PER_REV
+        if self.prevTheta is None:
+            self.prevTheta = th
+            self.theta = th
+            self.zero = th
+            self.touchRef = th
+        w_raw = (th - self.prevTheta) / C.DT
+        self.prevTheta = th
+        self.theta = th
+        self.w += lp_a(300, C.DT) * (w_raw - self.w)
+        self.wSlow += lp_a(25, C.DT) * (w_raw - self.wSlow)
+        acc_raw = (self.wSlow - self.prevWSlow) / C.DT
+        self.prevWSlow = self.wSlow
+        self.acc += lp_a(15, C.DT) * (acc_raw - self.acc)
+
+        enabled = self.state in ('waiting', 'active')
+        if enabled and abs(to_rpm(self.w)) > self.tripRpm:
+            self.stop('Overspeed trip at %d rpm' % round(abs(to_rpm(self.w))))
+
+        big = abs(to_rpm(self.w)) > 15
+        sgn = sign(self.w) if big else 0
+        if sgn and self.lastSign and sgn != self.lastSign:
+            self.reversals.append(self.time)
+        if sgn:
+            self.lastSign = sgn
+        while self.reversals and self.reversals[0] < self.time - 0.25:
+            self.reversals.pop(0)
+        if len(self.reversals) >= 3:
+            self.oscTime += C.DT
+        else:
+            self.oscTime = max(0.0, self.oscTime - 2 * C.DT)
+        if self.state == 'active' and self.oscTime > 1.5:
+            self.oscTime = 0.0
+            self.reversals = []
+            self.state = 'waiting'
+            self.ramp = 0.0
+            self.st.integ = 0.0
+            self.armBlockUntil = self.time + 0.6
+            self.notice = 'Sustained oscillation: torque cut. Turn the knob to resume.'
+            self.noticeUntil = self.time + 6
+        if self.state == 'waiting' and self.time < self.armBlockUntil:
+            self.touchRef = th
+        if self.spinBlock:
+            self.touchRef = th
+            if abs(to_rpm(self.w)) < 5:
+                self.spinBlock = False
+        self.time += C.DT
+        self.governed = False
+
+        if self.state == 'waiting' and abs(th - self.touchRef) > d2r(C.TOUCH_DEG):
+            self.state = 'active'
+            self.ramp = 0.0
+            self.st.wv = self.w
+            self.st.wvAngle = None
+            self.st.fh = 0.0
+
+        cap = self.cap_nm()
+        T = 0.0
+        limited = False
+        sing_amp = 0.0
+        sing_hz = 0.0
+        speed = self.spd is not None and self.mode in C.SPEED_MODES
+        self.csv = False
+        self.vt = 0.0
+        if self.state == 'active' and speed:
+            # v0.2.15: the drive's speed loop does the damping (no Sing: there is no torque to add it to)
+            self.ramp = 1.0 if self.mode in C.NO_RAMP else min(1.0, self.ramp + C.DT / C.RAMP_S)
+            Kv, Ti = self.spd['Kv'], self.spd['Ti']
+            lim = min(self.selfRpm, 0.8 * self.tripRpm)
+            vt, D = speed_command(C, self.mode, self.params[self.mode], th - self.zero, self.w, cap,
+                                  self.st, Kv, self.ramp, lim)
+            # No integral to cancel: C01.02 is written at 512.00 ms, which the A6 manual says turns the
+            # speed loop's integral action off, so the drive's loop is proportional only.
+            vmax = from_rpm(0.8 * self.tripRpm)
+            vt = clamp(vt, -vmax, vmax)
+            self.csv = True
+            self.vt = vt
+            self.spdD = D
+            self.effT = clamp(Kv * (vt - self.w), -cap, cap)   # roughly what the drive applies
+        elif self.state == 'active':
+            self.ramp = 1.0 if self.mode in C.NO_RAMP else min(
+                1.0, self.ramp + C.DT / (C.FAST_RAMP_S if self.mode in C.FAST_RAMP else C.RAMP_S))
+            eff, limited = mode_torque(C, self.mode, self.params[self.mode], th - self.zero,
+                                       self.w, self.acc, cap, self.st)
+            if self.st.crash:                        # Drone Arm: tipped past 100 degrees
+                why = self.st.crash
+                self.st.crash = False
+                self.st.db = None
+                self.st.wob = 0
+                self.state = 'waiting'
+                self.ramp = 0.0
+                eff = 0.0
+                self.armBlockUntil = self.time + 0.6
+                self.notice = 'Crashed: the drone ' + why + '. Torque off. Turn the knob to fly again.'
+                self.noticeUntil = self.time + 6
+            s = self.sing
+            if s['on'] and self.mode in SING_MODES and cap > 0:
+                if self.mode == 'flywheel':
+                    level = abs(self.st.wv) / from_rpm(self.tripRpm)
+                else:
+                    level = abs(clamp(eff, -cap, cap)) / cap
+                st0 = s['start'] / 100
+                x = clamp((level - st0) / max(1 - st0, 1e-3), 0, 1)
+                if x > 0:
+                    sing_hz = lerp(s['lo'], max(s['lo'], s['hi']), x)
+                    sing_amp = (s['vol'] / 100) * C.SING_MAX_FRACTION * cap * x
+            eff = clamp(eff, -(cap - sing_amp), cap - sing_amp)
+            self.effT = eff
+            tone = 0.0
+            if sing_amp > 0:
+                self.singPhase = math.fmod(self.singPhase + TAU * sing_hz * C.DT, TAU)
+                sn = math.sin(self.singPhase)
+                tone = sing_amp * (math.tanh(4 * sn) / math.tanh(4) if s['wave'] == 1 else sn)
+            T = (eff + tone) * self.ramp
+
+            rpm_now = abs(to_rpm(self.w))
+            lim = min(self.selfRpm, 0.8 * self.tripRpm)
+            if self.mode == 'flywheel':
+                lim = max(lim, abs(to_rpm(self.st.wv)) * 1.05)
+            if self.mode in ('magnet', 'switch'):
+                lim = min(lim, C.MAGNET_SNAP_RPM)
+            if T * self.w > 0 and rpm_now > lim * 0.8:
+                k = clamp((lim - rpm_now) / (lim * 0.2), 0, 1)
+                if k < 1:
+                    self.governed = True
+                T *= k
+        else:
+            self.effT = 0.0
+            self.st.wv = self.w
+            self.st.wvAngle = None
+            self.st.fh = 0.0
+
+        T = clamp(T, -cap, cap)
+        units = int(clamp(_js_round(T / C.RATED_NM * 1000), -self.cap_units(), self.cap_units()))
+        self.out = units / 1000 * C.RATED_NM
+        self.outUnits = units
+        self.limited = limited
+        self.singAmp = sing_amp
+        self.singHz = sing_hz
+        self.atCap = cap > 0 and abs(self.effT) >= 0.97 * cap
+        self.capUse += (C.DT / 2) * ((1 if self.atCap else 0) - self.capUse)
+        I = abs(self.out) / C.KT
+        self.copperW += (C.DT / 0.5) * (1.5 * I * I * C.R_PHASE - self.copperW)
+        return units
+
+    # -- telemetry for the UI -------------------------------------------------------
+    def snapshot(self):
+        return {
+            'theta': self.theta, 'zero': self.zero, 'w': self.w, 'out': self.out,
+            'outUnits': self.outUnits, 'effT': self.effT, 'state': self.state,
+            'stopReason': self.stopReason, 'limited': self.limited, 'governed': self.governed,
+            'atCap': self.atCap, 'capUse': self.capUse, 'copperW': self.copperW,
+            'singHz': self.singHz, 'singAmp': self.singAmp, 'time': self.time,
+            'notice': self.notice, 'noticeUntil': self.noticeUntil, 'mode': self.mode,
+            'capPct': self.capPct,
+            'st': {'integ': self.st.integ, 'wv': self.st.wv, 'wvAngle': self.st.wvAngle,
+                   'pid': self.st.pid, 'nut': self.st.nut, 'db': self.st.db, 'crash': self.st.crash,
+                   'menuIdx': self.st.menuIdx, 'station': self.st.station, 'safeStage': self.st.safeStage,
+                   'safeOpen': self.st.safeOpen, 'safeRun': self.st.safeRun, 'safeDir': self.st.safeDir,
+                   'safeVis': self.st.safeVis, 'ga': self.st.ga},
+        }
+
+
+def _js_round(x):
+    """JavaScript Math.round (halves round up), unlike Python's banker's rounding."""
+    return math.floor(x + 0.5)
+
+
+class SimMotor:
+    """Port of SimMotor in engine.js: the fake drive used for testing the live pipeline."""
+
+    def __init__(self, C):
+        self.C = C
+        self.theta = 0.0
+        self.w = 0.0
+        self.tauAct = 0.0
+        self.hand = {'held': False, 'target': 0.0, 'targetW': 0.0, 'torque': 0.0}
+        self.MAX_HAND = 2.5
+        self.set_grip(2)
+        self.q = []
+        self.vInt = 0.0
+        self.wMeas = 0.0
+
+    def delay(self, tau):
+        """Call once per control cycle: the torque the drive applies now (measured 18 Nov: ~4 ms late)."""
+        self.q.append(tau)
+        return self.q.pop(0) if len(self.q) > self.C.SIM_DELAY_TICKS else 0.0
+
+    def set_grip(self, k):
+        self.K_HAND = k
+        self.C_HAND = 2 * 0.3 * math.sqrt(k * self.C.J)
+
+    def step(self, dt, tau_cmd):
+        C = self.C
+        self.tauAct += lp_a(C.TORQUE_FILTER_HZ, dt) * (tau_cmd - self.tauAct)
+        Th = 0.0
+        if self.hand['held']:
+            Th = clamp(self.K_HAND * (self.hand['target'] - self.theta)
+                       + self.C_HAND * (self.hand['targetW'] - self.w), -self.MAX_HAND, self.MAX_HAND)
+        self.hand['torque'] = Th
+        # Stick-slip friction (v0.2.14): the bench knob comes to rest 2.8 deg short of zero with
+        # 0.04 N.m still commanded (psionic001's PID recordings, 18 Nov), so it sticks below ~0.045 N.m.
+        Tn = self.tauAct + Th
+        if self.w == 0.0:
+            if abs(Tn) <= self.F_STATIC:
+                return
+            self.w = dt * (Tn - self.F_KINETIC * sign(Tn)) / C.J
+        else:
+            w0 = self.w
+            self.w += dt * (Tn - self.F_KINETIC * sign(w0) - 1e-4 * w0) / C.J
+            if sign(self.w) != sign(w0) and abs(Tn) <= self.F_STATIC:
+                self.w = 0.0
+        self.theta += self.w * dt
+
+    F_STATIC = 0.045    # N.m, measured 18 Nov (see step)
+    F_KINETIC = 0.03
+
+    def step_csv(self, dt, vt, Kv, Ti, cap):
+        """The drive's own speed loop (v0.2.15): PI on speed, run inside the drive many times per
+        millisecond, then the same torque filter and limit as torque mode."""
+        self.wMeas += lp_a(2000, dt) * (self.w - self.wMeas)
+        e = vt - self.wMeas
+        # Ti at 0.512 s (512.00 ms) means no integral action (A6 manual, C01.02)
+        self.vInt = 0.0 if Ti >= self.C.SPEED_TI - 1e-9 else clamp(self.vInt + e * dt, -cap * Ti / Kv, cap * Ti / Kv)
+        self.step(dt, clamp(Kv * (e + self.vInt / Ti), -cap, cap))
+
+    def csv_reset(self):
+        self.vInt = 0.0
+        self.wMeas = self.w
+
+    def counts(self):
+        return _js_round(self.theta / TAU * self.C.COUNTS_PER_REV)

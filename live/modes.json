@@ -1,0 +1,776 @@
+{
+ "source": "app/engine.js",
+ "hardCapPct": 50,
+ "modes": [
+  {
+   "id": "free",
+   "name": "Free",
+   "params": []
+  },
+  {
+   "id": "setpos",
+   "name": "Set Position",
+   "params": [
+    {
+     "k": "drag",
+     "label": "Drag",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 15,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "drag",
+   "name": "Drag",
+   "params": [
+    {
+     "k": "amount",
+     "label": "Thickness",
+     "min": 0,
+     "max": 200,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    },
+    {
+     "k": "grip",
+     "label": "Grip (steady)",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 25,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "nonnewt",
+   "name": "Non-Newtonian",
+   "params": [
+    {
+     "k": "base",
+     "label": "Slow-stir drag",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 15,
+     "unit": "%"
+    },
+    {
+     "k": "thick",
+     "label": "Lock-up strength",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 70,
+     "unit": "%"
+    },
+    {
+     "k": "shock",
+     "label": "Shock response",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "spring",
+   "name": "Spring",
+   "params": [
+    {
+     "k": "stiff",
+     "label": "Stiffness",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 40,
+     "unit": "%"
+    },
+    {
+     "k": "preload",
+     "label": "Preload",
+     "min": 0,
+     "max": 40,
+     "step": 1,
+     "def": 15,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "pid",
+   "name": "Learn PID",
+   "params": [
+    {
+     "k": "p",
+     "label": "P  (stiffness)",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 35,
+     "unit": "%"
+    },
+    {
+     "k": "i",
+     "label": "I  (offset removal)",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 0,
+     "unit": "%"
+    },
+    {
+     "k": "d",
+     "label": "D  (damping)",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 15,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "drone",
+   "name": "Drone Arm",
+   "params": [
+    {
+     "k": "preset",
+     "label": "Drone",
+     "type": "choice",
+     "def": 1,
+     "options": [
+      {
+       "v": 1,
+       "label": "5-inch freestyle quad"
+      },
+      {
+       "v": 2,
+       "label": "7-inch long range"
+      },
+      {
+       "v": 3,
+       "label": "10-inch cinelifter"
+      },
+      {
+       "v": 4,
+       "label": "Heavy-lift X8, 30-inch props"
+      },
+      {
+       "v": 0,
+       "label": "Custom (sliders below)"
+      }
+     ]
+    },
+    {
+     "k": "p",
+     "label": "P",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 55,
+     "unit": ""
+    },
+    {
+     "k": "i",
+     "label": "I",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 0,
+     "unit": ""
+    },
+    {
+     "k": "d",
+     "label": "D",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 45,
+     "unit": ""
+    },
+    {
+     "k": "payload",
+     "label": "Payload, off-centre",
+     "min": 0,
+     "max": 10,
+     "step": 0.1,
+     "def": 0,
+     "unit": " kg"
+    },
+    {
+     "k": "mass",
+     "label": "Weight (Custom)",
+     "min": 0.2,
+     "max": 25,
+     "step": 0.05,
+     "def": 0.65,
+     "unit": " kg"
+    },
+    {
+     "k": "arm",
+     "label": "Arm length (Custom)",
+     "min": 50,
+     "max": 800,
+     "step": 5,
+     "def": 110,
+     "unit": " mm"
+    },
+    {
+     "k": "prop",
+     "label": "Prop size (Custom)",
+     "min": 2,
+     "max": 32,
+     "step": 0.5,
+     "def": 5,
+     "unit": " in"
+    },
+    {
+     "k": "twr",
+     "label": "Thrust-to-weight (Custom)",
+     "min": 1.3,
+     "max": 12,
+     "step": 0.1,
+     "def": 8,
+     "unit": ""
+    }
+   ]
+  },
+  {
+   "id": "notch",
+   "name": "Notches",
+   "params": [
+    {
+     "k": "step",
+     "label": "Step",
+     "min": 0.5,
+     "max": 5,
+     "step": 0.5,
+     "def": 2,
+     "unit": "°"
+    },
+    {
+     "k": "depth",
+     "label": "Depth",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    },
+    {
+     "k": "sharp",
+     "label": "Click sharpness",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 0,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "switch",
+   "name": "Rotary Switch",
+   "params": [
+    {
+     "k": "n",
+     "label": "Positions",
+     "min": 2,
+     "max": 24,
+     "step": 1,
+     "def": 8,
+     "unit": ""
+    },
+    {
+     "k": "snap",
+     "label": "Snap strength",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    },
+    {
+     "k": "sharp",
+     "label": "Click sharpness",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 0,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "endstop",
+   "name": "End Stops",
+   "params": [
+    {
+     "k": "range",
+     "label": "Range  ±",
+     "min": 10,
+     "max": 180,
+     "step": 5,
+     "def": 90,
+     "unit": "°"
+    },
+    {
+     "k": "tension",
+     "label": "Wall tension",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 70,
+     "unit": "%"
+    },
+    {
+     "k": "cushion",
+     "label": "Cushion",
+     "min": 1,
+     "max": 45,
+     "step": 1,
+     "def": 10,
+     "unit": "°"
+    }
+   ]
+  },
+  {
+   "id": "magnet",
+   "name": "Magnet Ends",
+   "params": [
+    {
+     "k": "range",
+     "label": "Range  ±",
+     "min": 10,
+     "max": 180,
+     "step": 5,
+     "def": 60,
+     "unit": "°"
+    },
+    {
+     "k": "pull",
+     "label": "Magnet pull",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    },
+    {
+     "k": "reach",
+     "label": "Reach",
+     "min": 5,
+     "max": 120,
+     "step": 5,
+     "def": 45,
+     "unit": "°"
+    },
+    {
+     "k": "dead",
+     "label": "Middle deadband  ±",
+     "min": 0,
+     "max": 90,
+     "step": 1,
+     "def": 0,
+     "unit": "°"
+    }
+   ]
+  },
+  {
+   "id": "ratchet",
+   "name": "Ratchet",
+   "params": [
+    {
+     "k": "dir",
+     "label": "Direction",
+     "type": "choice",
+     "def": 1,
+     "options": [
+      {
+       "v": 1,
+       "label": "Tightens clockwise"
+      },
+      {
+       "v": -1,
+       "label": "Tightens anticlockwise"
+      }
+     ]
+    },
+    {
+     "k": "tension",
+     "label": "Nut tension",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    },
+    {
+     "k": "build",
+     "label": "Tightens up by",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    },
+    {
+     "k": "step",
+     "label": "Click step",
+     "min": 1,
+     "max": 15,
+     "step": 0.5,
+     "def": 5,
+     "unit": "°"
+    },
+    {
+     "k": "click",
+     "label": "Click strength",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    },
+    {
+     "k": "sharp",
+     "label": "Click sharpness",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 0,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "texture",
+   "name": "Texture",
+   "params": [
+    {
+     "k": "rough",
+     "label": "Roughness",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 40,
+     "unit": "%"
+    },
+    {
+     "k": "grain",
+     "label": "Grain size",
+     "min": 0.5,
+     "max": 10,
+     "step": 0.5,
+     "def": 2,
+     "unit": "°"
+    }
+   ]
+  },
+  {
+   "id": "flywheel",
+   "name": "Flywheel",
+   "params": [
+    {
+     "k": "mass",
+     "label": "Wheel weight",
+     "min": 0,
+     "max": 2,
+     "step": 0.05,
+     "def": 1,
+     "unit": " kg"
+    },
+    {
+     "k": "dia",
+     "label": "Wheel diameter",
+     "min": 100,
+     "max": 400,
+     "step": 10,
+     "def": 250,
+     "unit": " mm"
+    },
+    {
+     "k": "fric",
+     "label": "Friction",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 20,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "menu",
+   "name": "Menu List",
+   "params": [
+    {
+     "k": "n",
+     "label": "Positions",
+     "min": 2,
+     "max": 40,
+     "step": 1,
+     "def": 10,
+     "unit": ""
+    },
+    {
+     "k": "step",
+     "label": "Spacing",
+     "min": 5,
+     "max": 45,
+     "step": 1,
+     "def": 15,
+     "unit": "°"
+    },
+    {
+     "k": "snap",
+     "label": "Click strength",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    },
+    {
+     "k": "wall",
+     "label": "End wall",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 100,
+     "unit": "%"
+    },
+    {
+     "k": "sharp",
+     "label": "Click sharpness",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 0,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "radio",
+   "name": "Radio Tuner",
+   "params": [
+    {
+     "k": "n",
+     "label": "Stations per turn",
+     "min": 1,
+     "max": 12,
+     "step": 1,
+     "def": 4,
+     "unit": ""
+    },
+    {
+     "k": "lock",
+     "label": "Lock-in pull",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    },
+    {
+     "k": "reach",
+     "label": "Station width",
+     "min": 2,
+     "max": 30,
+     "step": 1,
+     "def": 8,
+     "unit": "°"
+    },
+    {
+     "k": "hiss",
+     "label": "Static",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 40,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "bungee",
+   "name": "Bungee",
+   "params": [
+    {
+     "k": "slack",
+     "label": "Slack  ±",
+     "min": 0,
+     "max": 180,
+     "step": 5,
+     "def": 30,
+     "unit": "°"
+    },
+    {
+     "k": "stretch",
+     "label": "Stretch to full",
+     "min": 20,
+     "max": 720,
+     "step": 10,
+     "def": 180,
+     "unit": "°"
+    },
+    {
+     "k": "strength",
+     "label": "Strength",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "backlash",
+   "name": "Gear Backlash",
+   "params": [
+    {
+     "k": "play",
+     "label": "Play",
+     "min": 1,
+     "max": 40,
+     "step": 1,
+     "def": 10,
+     "unit": "°"
+    },
+    {
+     "k": "load",
+     "label": "Load grip",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 30,
+     "unit": "%"
+    },
+    {
+     "k": "visc",
+     "label": "Load drag",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 30,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "safe",
+   "name": "Safe Dial",
+   "params": [
+    {
+     "k": "n1",
+     "label": "1st number (right)",
+     "min": 0,
+     "max": 99,
+     "step": 1,
+     "def": 25,
+     "unit": ""
+    },
+    {
+     "k": "n2",
+     "label": "2nd number (left)",
+     "min": 0,
+     "max": 99,
+     "step": 1,
+     "def": 60,
+     "unit": ""
+    },
+    {
+     "k": "n3",
+     "label": "3rd number (right)",
+     "min": 0,
+     "max": 99,
+     "step": 1,
+     "def": 10,
+     "unit": ""
+    },
+    {
+     "k": "click",
+     "label": "Click strength",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    }
+   ]
+  }
+ ],
+ "singParams": [
+  {
+   "k": "start",
+   "label": "Starts at",
+   "min": 0,
+   "max": 95,
+   "step": 1,
+   "def": 60,
+   "unit": "% of cap"
+  },
+  {
+   "k": "vol",
+   "label": "Volume",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "def": 40,
+   "unit": "%"
+  },
+  {
+   "k": "lo",
+   "label": "Low note",
+   "min": 40,
+   "max": 200,
+   "step": 5,
+   "def": 80,
+   "unit": " Hz"
+  },
+  {
+   "k": "hi",
+   "label": "High note",
+   "min": 60,
+   "max": 250,
+   "step": 5,
+   "def": 220,
+   "unit": " Hz"
+  },
+  {
+   "k": "wave",
+   "label": "Tone",
+   "type": "choice",
+   "def": 0,
+   "options": [
+    {
+     "v": 0,
+     "label": "Smooth hum"
+    },
+    {
+     "v": 1,
+     "label": "Buzzy"
+    }
+   ]
+  }
+ ],
+ "singModes": [
+  "spring",
+  "pid",
+  "endstop",
+  "flywheel",
+  "notch",
+  "switch",
+  "nonnewt",
+  "drag"
+ ]
+}

@@ -1,0 +1,1176 @@
+// Show/Hide button on a collapsible panel header (Safety, Drive link)
+function setFold(btn, open) {
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  btn.classList.toggle('closed', !open);
+  btn.querySelector('.fold-txt').textContent = open ? 'Hide' : 'Show';
+  btn.title = open ? 'Click to collapse this panel' : 'Click to expand this panel';
+}
+'use strict';
+/* Haptic Knob Lab - user interface and simulator loop */
+(() => {
+  const { springFullDeg, C, MODES, MODE_BY_ID, SING_PARAMS, SING_MODES, Controller, SimMotor, modeTorque,
+          clamp, lerp, d2r, r2d, toRpm, fromRpm, TAU } = HK;
+
+  const ctl = new Controller();
+  const sim = new SimMotor();
+  // Live link hooks. live.js fills these in when the live server is running; otherwise the
+  // page is the simulator exactly as before.
+  const bridge = { active: () => false, drive: () => false, send: () => {}, frame: null,
+                   label: null, statusOverride: null, hint: null };
+  const STORE = 'haptic-knob-lab-v1';
+
+  const COL = { teal: '#2dd4bf', violet: '#a78bfa', amber: '#f59e0b', red: '#ef4444', green: '#22c55e',
+                blue: '#60a5fa', dim: '#8b98b8', line: '#22304f', text: '#e6ecf8' };
+
+  const ICONS = {
+    free: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8"/><path d="M20 12l-2-3M20 12l2-3"/>',
+    setpos: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.5"/>',
+    drag: '<path d="M3 8c3-2 6 2 9 0s6-2 9 0M3 13c3-2 6 2 9 0s6-2 9 0M3 18c3-2 6 2 9 0s6-2 9 0"/>',
+    nonnewt: '<path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z"/><path d="M9 15h6"/>',
+    spring: '<path d="M3 12h3l2-6 3 12 3-12 3 12 2-6h2"/>',
+    pid: '<path d="M3 19h18M3 5v14"/><path d="M5 16c3-10 5-10 7-4s4 5 9 0"/>',
+    notch: '<circle cx="12" cy="12" r="5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+    switch: '<circle cx="12" cy="12" r="5"/><path d="M12 12l3-3"/><circle cx="12" cy="3" r="1"/><circle cx="21" cy="12" r="1"/><circle cx="12" cy="21" r="1"/><circle cx="3" cy="12" r="1"/>',
+    endstop: '<path d="M4 4v16M20 4v16M8 12h8"/><path d="M8 12l2-2M8 12l2 2M16 12l-2-2M16 12l-2 2"/>',
+    ratchet: '<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="3.5"/>',
+    magnet: '<path d="M5 4v8a7 7 0 0 0 14 0V4"/><path d="M5 8h4M15 8h4M9 4v8a3 3 0 0 0 6 0V4"/>',
+    texture: '<circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="7" r="1.6"/><circle cx="18" cy="5" r="1"/><circle cx="7" cy="12" r="1.6"/><circle cx="13" cy="13" r="1"/><circle cx="18" cy="11" r="1.6"/><circle cx="5" cy="18" r="1"/><circle cx="11" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.2"/>',
+    flywheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
+  };
+  const LIMITABLE = new Set(['notch', 'switch', 'endstop', 'magnet', 'ratchet', 'texture', 'spring', 'menu', 'radio', 'bungee', 'safe']);
+  const svg = id => `<svg viewBox="0 0 24 24">${ICONS[id]}</svg>`;
+
+  // ---------------- Persistence ----------------
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (!s) return;
+      if (typeof s.capPct === 'number') ctl.setCap(s.capPct);
+      if (typeof s.tripRpm === 'number') ctl.tripRpm = clamp(s.tripRpm, 100, 600);
+      if (typeof s.selfRpm === 'number') ctl.selfRpm = s.selfRpm === 60 ? 120 : clamp(s.selfRpm, 20, 300);   // 60 was the old default
+      if (s.params) for (const m of MODES) if (s.params[m.id]) for (const p of m.params) {
+        const v = s.params[m.id][p.k];
+        if (typeof v === 'number') ctl.params[m.id][p.k] = p.type === 'choice' ? v : clamp(v, p.min, p.max);
+      }
+      if (s.sing) for (const p of SING_PARAMS) if (typeof s.sing[p.k] === 'number') ctl.sing[p.k] = s.sing[p.k];
+      if (s.mode && MODE_BY_ID[s.mode]) ctl.mode = s.mode;
+    } catch (e) { /* ignore a damaged store */ }
+  }
+  let saveTimer = 0;
+  function settingsPayload() {
+    return { cmd: 'settings', capUnlock: !!ctl.capUnlocked, capPct: ctl.capPct, tripRpm: ctl.tripRpm, selfRpm: ctl.selfRpm, grip: gripObj.grip,
+             params: ctl.params, sing: Object.assign({}, ctl.sing) };
+  }
+  let pushTimer = 0;
+  function save() {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => bridge.send(settingsPayload()), 60);
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => localStorage.setItem(STORE, JSON.stringify({
+      capPct: ctl.capPct, tripRpm: ctl.tripRpm, selfRpm: ctl.selfRpm, grip: gripObj.grip, params: ctl.params, mode: ctl.mode,
+      sing: Object.fromEntries(SING_PARAMS.map(p => [p.k, ctl.sing[p.k]])),
+    })), 300);
+  }
+  load();
+
+  // ---------------- Controls ----------------
+  const $ = id => document.getElementById(id);
+  const fmtVal = (p, v) => p.type === 'choice' ? '' :
+    (Number.isInteger(p.step) ? Math.round(v) : v.toFixed(p.step < 0.1 ? 2 : 1)) + (p.unit || '');
+
+  function buildParam(host, p, obj, onChange, fill) {
+    const wrap = document.createElement('div');
+    wrap.className = 'param';
+    if (p.type === 'choice') {
+      wrap.innerHTML = `<div class="row"><label>${p.label}</label></div><div class="seg"></div>`;
+      const seg = wrap.querySelector('.seg');
+      for (const o of p.options) {
+        const b = document.createElement('button');
+        b.textContent = o.label;
+        b.className = obj[p.k] === o.v ? 'on' : '';
+        b.onclick = () => { obj[p.k] = o.v; [...seg.children].forEach(c => c.classList.remove('on')); b.classList.add('on'); onChange(); };
+        seg.appendChild(b);
+      }
+    } else {
+      wrap.innerHTML = `<div class="row"><label>${p.label}</label><span class="val"></span></div>
+        <input type="range" min="${p.min}" max="${p.max}" step="${p.step}">`;
+      const r = wrap.querySelector('input'), val = wrap.querySelector('.val');
+      const show = () => {
+        val.textContent = p.show ? p.show(+r.value) : fmtVal(p, +r.value);
+        r.style.setProperty('--pct', ((r.value - p.min) / (p.max - p.min) * 100) + '%');
+        if (fill) r.style.setProperty('--fill', fill);
+      };
+      r.value = obj[p.k];
+      show();
+      r.oninput = () => { obj[p.k] = +r.value; show(); onChange(); };
+      r.addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); doStop(); } });
+    }
+    host.appendChild(wrap);
+  }
+
+  // Mode list
+  const modeList = $('modeList');
+  MODES.forEach((m, i) => {
+    const b = document.createElement('button');
+    b.className = 'mode-btn';
+    b.dataset.id = m.id;
+    b.innerHTML = `<span class="ic">${svg(m.id)}</span><span><b>${m.name}</b><span class="s">${m.sub}</span></span><span class="num">${i + 1}</span>`;
+    b.onclick = () => selectMode(m.id);
+    modeList.appendChild(b);
+  });
+
+  function selectMode(id) {
+    ctl.setMode(id);
+    bridge.send({ cmd: 'mode', mode: id });
+    history.length = 0;
+    renderModePanel();
+    save();
+  }
+
+  function renderModePanel() {
+    const m = MODE_BY_ID[ctl.mode];
+    [...modeList.children].forEach(b => b.classList.toggle('active', b.dataset.id === m.id));
+    $('modeIcon').innerHTML = svg(m.id);
+    $('modeName').textContent = m.name;
+    $('modeDesc').textContent = m.desc;
+    const host = $('modeParams'); host.innerHTML = '';
+    for (const p of m.params) buildParam(host, p, ctl.params[m.id], save);
+    if (!m.params.length) host.innerHTML = '<div class="note">No settings. Use this to feel the bare motor.</div>';
+    const acts = $('modeActions'); acts.innerHTML = '';
+    if (m.actions && m.actions.includes('set')) {
+      const b = document.createElement('button'); b.className = 'btn btn-set'; b.textContent = 'SET ZERO HERE';
+      b.onclick = () => { ctl.setZero(); bridge.send({ cmd: 'zero' }); flash('Zero set'); };
+      acts.appendChild(b);
+    }
+    if (m.actions && m.actions.includes('newNut')) {
+      const b = document.createElement('button'); b.className = 'btn btn-ghost'; b.textContent = 'New nut';
+      b.onclick = () => { ctl.newNut(); bridge.send({ cmd: 'newNut' }); flash('Fresh nut: tension back to the start'); };
+      acts.appendChild(b);
+    }
+    if (m.actions && m.actions.includes('resetI')) {
+      const b = document.createElement('button'); b.className = 'btn btn-ghost'; b.textContent = 'Reset I';
+      b.onclick = () => { ctl.resetI(); bridge.send({ cmd: 'resetI' }); };
+      acts.appendChild(b);
+    }
+    if (m.actions && m.actions.includes('lock')) {
+      const b = document.createElement('button'); b.className = 'btn btn-ghost'; b.textContent = 'Lock (start again)';
+      b.onclick = () => lockSafeNow();
+      acts.appendChild(b);
+    }
+    $('singNA').hidden = SING_MODES.has(m.id);
+    $('limitNote').hidden = !LIMITABLE.has(m.id);
+    $('feelTitle').textContent = feelTitle(m.id);
+  }
+
+  // Sing panel
+  for (const p of SING_PARAMS) buildParam($('singParams'), p, ctl.sing, save, COL.violet);
+  $('singOn').onchange = e => { ctl.sing.on = e.target.checked; save(); if (e.target.checked && $('singAudio').checked) audioStart(); };
+  $('singAudio').onchange = e => { if (e.target.checked) audioStart(); else audioStop(); };
+
+  // Safety panel
+  const capParam = { k: 'capPct', label: 'Torque cap', min: 0, max: C.HARD_CAP_PCT, step: 1, def: 5,   // max: 100 when unlocked
+    show: v => `${v} %  ·  ${(v / 100 * C.RATED_NM).toFixed(2)} N·m` };
+  const capObj = { capPct: ctl.capPct }, tripObj = { tripRpm: ctl.tripRpm }, selfObj = { selfRpm: ctl.selfRpm };
+  const gripObj = { grip: 2 };
+  try { const g0 = JSON.parse(localStorage.getItem(STORE) || '{}').grip; if ([0.8, 2, 6].includes(g0)) gripObj.grip = g0; } catch (e) {}
+  sim.setGrip(gripObj.grip);
+  function buildSafety() {
+    const host = $('safetyParams'); host.innerHTML = '';
+    capObj.capPct = ctl.capPct; tripObj.tripRpm = ctl.tripRpm; selfObj.selfRpm = ctl.selfRpm;
+    capParam.max = ctl.capUnlocked ? C.FULL_CAP_PCT : C.HARD_CAP_PCT;
+    buildParam(host, capParam, capObj, () => { ctl.setCap(capObj.capPct); save(); }, COL.amber);
+    // v0.3.6 full-power unlock (psionic001 21 Nov). Never saved: every page load starts locked at 50 %.
+    const ul = document.createElement('label'); ul.className = 'check full-power';
+    ul.innerHTML = `<input type="checkbox" id="capUnlock" ${ctl.capUnlocked ? 'checked' : ''}> <b>Unlock full power (100 %)</b>`
+      + (ctl.capUnlocked ? `<div class="full-power-note">FULL POWER ON. Up to ${C.RATED_NM.toFixed(2)} N·m in: ${FULL_NAMES()}.
+         Other modes stay at ${C.HARD_CAP_PCT} %.</div>` : '');
+    host.appendChild(ul);
+    ul.querySelector('input').onchange = e => {
+      if (e.target.checked) {
+        const ok = window.confirm('FULL POWER WARNING\n\n'
+          + 'This doubles the torque limit to 100 % of rated (' + C.RATED_NM.toFixed(2) + ' N·m).\n\n'
+          + '- The knob can snap or spin out of your fingers hard enough to hurt.\n'
+          + '- Clamp the motor down. Keep hair, sleeves, cables and loose parts clear of the knob.\n'
+          + '- Hold the knob firmly and keep STOP / the E-stop within reach.\n'
+          + '- Raise the cap a little at a time.\n'
+          + '- Only these modes go above ' + C.HARD_CAP_PCT + ' %: ' + FULL_NAMES() + '.\n'
+          + '  The others become unstable above ' + C.HARD_CAP_PCT + ' % and stay there.\n\n'
+          + 'It locks again when you untick this or reload the page.\n\nUnlock full power?');
+        if (!ok) { e.target.checked = false; return; }
+      }
+      ctl.setCapUnlock(e.target.checked); buildSafety(); save();
+      $('hardCap').textContent = hardCapText();
+    };
+    buildParam(host, { k: 'tripRpm', label: 'Overspeed trip', min: 100, max: 600, step: 10, unit: ' rpm' },
+      tripObj, () => { ctl.tripRpm = tripObj.tripRpm; save(); }, COL.amber);
+    buildParam(host, { k: 'selfRpm', label: 'Motor-driven speed limit', min: 20, max: 300, step: 5, unit: ' rpm' },
+      selfObj, () => { ctl.selfRpm = selfObj.selfRpm; save(); }, COL.amber);
+    buildParam(host, { k: 'grip', label: 'Simulated hand grip', type: 'choice',
+      options: [{ v: 0.8, label: 'Light' }, { v: 2, label: 'Normal' }, { v: 6, label: 'Firm' }] },
+      gripObj, () => { sim.setGrip(gripObj.grip); save(); }, COL.amber);
+  }
+  buildSafety();
+  // Used by the bring-up wizard: set limits AND the sliders that show them.
+  function setSafety(v) {
+    if (typeof v.capPct === 'number') ctl.setCap(v.capPct);
+    if (typeof v.tripRpm === 'number') ctl.tripRpm = clamp(v.tripRpm, 100, 600);
+    if (typeof v.selfRpm === 'number') ctl.selfRpm = clamp(v.selfRpm, 20, 300);
+    buildSafety(); save();
+  }
+  // Collapsible safety panel (psionic001, 18 Nov: it was hard to find at the bottom of the column)
+  const setSafetyOpen = open => {
+    $('safetyBody').hidden = !open; setFold($('safetyChev'), open);
+  };
+  setSafetyOpen(true);   // always starts expanded (psionic001, 18 Nov)
+  $('safetyToggle').onclick = () => setSafetyOpen($('safetyBody').hidden);
+  function FULL_NAMES() { return C.FULL_CAP_MODES.filter(id => id !== 'free').map(id => (MODE_BY_ID[id] || { name: id }).name).join(', '); }
+  function hardCapText() {
+    return ctl.capUnlocked ? C.FULL_CAP_PCT + ' % (' + C.RATED_NM.toFixed(2) + ' N·m) in the full-power modes, ' + C.HARD_CAP_PCT + ' % in the rest (UNLOCKED)'
+      : C.HARD_CAP_PCT + ' % (' + (C.HARD_CAP_PCT / 100 * C.RATED_NM).toFixed(2) + ' N·m)';
+  }
+  $('hardCap').textContent = hardCapText();
+
+  // Enable / stop
+  function doStop() { ctl.stop(); bridge.send({ cmd: 'stop' }); }
+  $('enableBtn').onclick = () => {
+    if (bridge.oneButton && bridge.oneButton()) return;      // v0.3.2: live, wizard done: one button does it all
+    if (!bridge.active()) ctl.enable(); bridge.send({ cmd: 'enable' });
+  };
+  $('stopBtn').onclick = doStop;
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); doStop(); }
+  });
+  window.addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); });   // stop Space also "clicking" a focused button
+
+  // v0.3.1 Safe Dial: what to do next, and how far you've got
+  function safeNumber() { return Math.round(((r2d(ctl.theta - ctl.zero) / 3.6) % 100 + 100) % 100) % 100; }
+  function safeStageText() {
+    const s = ctl.st;
+    if (s.safeOpen) return 'OPEN! Click the middle of the dial to lock it again';
+    if (s.safeStage === 1) return `LEFT: pass the 2nd number once, stop on it the 2nd time (passed ${s.safeVis || 0})`;
+    if (s.safeStage === 2) return 'RIGHT until the 3rd number';
+    const t = s.safeDir > 0 ? (s.safeRun || 0) / 100 : 0;
+    return `RIGHT 3 or more full turns, stop on the 1st number (${t.toFixed(1)} turns)`;
+  }
+  // v0.3.1 (psionic001: the N.m figure flickered too fast to read): readouts are smoothed (0.25 s) and redrawn 8x a second
+  const steadyVals = {};
+  function steady(key, v) {
+    const now = performance.now(), s = steadyVals[key] || (steadyVals[key] = { f: v, shown: v, t: 0, last: now });
+    s.f += (v - s.f) * Math.min(1, (now - s.last) / 250); s.last = now;
+    if (now - s.t > 125) { s.shown = s.f; s.t = now; }
+    return s.shown;
+  }
+  let safeOpenAt = 0, safeWasOpen = false;
+  let flashMsg = '', flashUntil = 0;
+  function flash(t) { flashMsg = t; flashUntil = performance.now() + 1200; }
+
+  // ---------------- Audio (simulator preview of Sing) ----------------
+  let actx = null, osc = null, gain = null;
+  function audioStart() {
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      osc = actx.createOscillator(); gain = actx.createGain();
+      gain.gain.value = 0; osc.connect(gain).connect(actx.destination); osc.start();
+    }
+    actx.resume();
+  }
+  function audioStop() { if (gain) gain.gain.setTargetAtTime(0, actx.currentTime, 0.02); }
+  function audioUpdate() {
+    if (!actx || !$('singAudio').checked) return;
+    osc.type = ctl.sing.wave === 1 ? 'sawtooth' : 'sine';
+    const cap = ctl.capNm();
+    const amp = cap > 0 && ctl.state === 'active' ? ctl.singAmp / cap / C.SING_MAX_FRACTION : 0;
+    const filt = 1 / Math.sqrt(1 + Math.pow((ctl.singHz || 1) / C.TORQUE_FILTER_HZ, 2));
+    if (ctl.singHz > 0) osc.frequency.setTargetAtTime(ctl.singHz, actx.currentTime, 0.01);
+    gain.gain.setTargetAtTime(0.25 * amp * filt * (ctl.sing.wave === 1 ? 0.5 : 1), actx.currentTime, 0.02);
+  }
+
+  // ---------------- Hand (mouse) ----------------
+  const dial = $('dial');
+  const hand = { down: false, lastA: 0, acc: 0, base: 0, target: 0, prevTarget: 0, w: 0 };
+  function mouseAngle(e) {
+    const r = dial.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    return Math.atan2(dx, -dy);   // clockwise from top
+  }
+  function lockSafeNow() { ctl.lockSafe(); bridge.send({ cmd: 'lock' }); flash('Safe locked: turn right to the 1st number'); }
+  dial.addEventListener('pointerdown', e => {
+    // v0.3.2 (psionic001: "just the button in the middle to lock"): Safe Dial, a click on the middle of the dial locks it
+    if (ctl.mode === 'safe') {
+      const r = dial.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      if (Math.hypot(dx, dy) < 0.3 * Math.min(r.width, r.height) / 2) { lockSafeNow(); return; }
+    }
+    if (bridge.drive()) return;              // the real motor is turned by a real hand
+    const shaft = bridge.active() ? ctl.theta : sim.theta;
+    dial.setPointerCapture(e.pointerId);
+    hand.down = true; hand.lastA = mouseAngle(e); hand.acc = 0; hand.base = shaft;
+    hand.target = hand.prevTarget = shaft; hand.w = 0;
+    sim.hand.held = true; sim.hand.target = shaft; sim.hand.targetW = 0;
+    dial.classList.add('grabbing');
+  });
+  dial.addEventListener('pointermove', e => {
+    if (!hand.down) return;
+    const a = mouseAngle(e);
+    let d = a - hand.lastA; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU;
+    hand.lastA = a; hand.acc += d; hand.target = hand.base + hand.acc;
+  });
+  const release = () => { hand.down = false; sim.hand.held = false; dial.classList.remove('grabbing'); };
+  dial.addEventListener('pointerup', release);
+  dial.addEventListener('pointercancel', release);
+
+  // ---------------- Simulation loop ----------------
+  const SUB = 10;                 // physics steps per control cycle (10 kHz)
+  let pending = 0;                // torque command waiting to be applied (one-cycle delay, like EtherCAT)
+  let lastT = performance.now(), simAcc = 0;
+  const history = [];
+  let simTime = 0;
+
+  function runSim(now) {
+    let dtReal = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+    simAcc += dtReal;
+    const ticks = Math.floor(simAcc / C.DT); simAcc -= ticks * C.DT;
+    // smooth hand target across this frame's ticks
+    const t0 = hand.prevTarget, t1 = hand.target;
+    if (hand.down) { const wNew = (t1 - t0) / Math.max(dtReal, 1e-3); hand.w += 0.3 * (wNew - hand.w); }
+    // A mouse can't feel force, so the simulated hand pushes just under the cap: a full-tension
+    // wall always holds, weaker walls yield a little. (A real hand can push harder than 1.2 N·m.)
+    sim.MAX_HAND = Math.max(0.06, 0.95 * ctl.capNm());
+    for (let i = 0; i < ticks; i++) {
+      if (hand.down) { sim.hand.target = lerp(t0, t1, (i + 1) / ticks); sim.hand.targetW = hand.w; }
+      const tau = sim.delay(pending / 1000 * C.RATED_NM);
+      for (let s = 0; s < SUB; s++) sim.step(C.DT / SUB, tau);
+      pending = ctl.tick(sim.counts());
+      simTime += C.DT;
+    }
+    hand.prevTarget = t1;
+    if (!hand.down) { hand.target = hand.prevTarget = sim.theta; }
+
+    history.push({ t: simTime, ang: r2d(ctl.theta - ctl.zero), T: ctl.out, rpm: toRpm(ctl.w),
+                   wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid) });
+    while (history.length && history[0].t < simTime - 8) history.shift();
+  }
+
+  // ---------------- Canvas helpers ----------------
+  function fit(cv) {
+    const dpr = window.devicePixelRatio || 1, r = cv.getBoundingClientRect();
+    const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { g, w: r.width, h: r.height };
+  }
+  function heat(f) {            // 0..1 -> green, amber, red
+    f = clamp(f, 0, 1);
+    if (f < 0.6) return COL.green;
+    if (f < 0.9) return COL.amber;
+    return COL.red;
+  }
+  function blend(c1, c2, t) {
+    const a = parseInt(c1.slice(1), 16), b = parseInt(c2.slice(1), 16);
+    const ch = s => Math.round(lerp((a >> s) & 255, (b >> s) & 255, t));
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  }
+  function heatSmooth(f) {
+    f = clamp(f, 0, 1);
+    return f < 0.6 ? blend(COL.green, COL.amber, f / 0.6) : blend(COL.amber, COL.red, (f - 0.6) / 0.4);
+  }
+  const P = (cx, cy, r, a) => [cx + r * Math.cos(a - Math.PI / 2), cy + r * Math.sin(a - Math.PI / 2)];
+  function arc(g, cx, cy, r, a0, a1) { g.beginPath(); g.arc(cx, cy, r, a0 - Math.PI / 2, a1 - Math.PI / 2, a1 < a0); }
+
+  // ---------------- Dial ----------------
+  function drawDial() {
+    const { g, w, h } = fit(dial);
+    g.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h / 2 - 8, R = Math.min(w, h - 30) / 2 - 14;
+    if (R < 60) return;
+    const rel = ctl.theta - ctl.zero;
+    const mode = ctl.mode, p = ctl.params[mode], cap = ctl.capNm();
+
+    // face
+    let grd = g.createRadialGradient(cx, cy - R * 0.3, R * 0.1, cx, cy, R);
+    grd.addColorStop(0, '#1a2650'); grd.addColorStop(1, '#0a0f20');
+    g.fillStyle = grd; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
+    g.strokeStyle = COL.line; g.lineWidth = 2; g.stroke();
+
+    // degree scale
+    for (let d = 0; d < 360; d += 5) {
+      const big = d % 30 === 0, a = d2r(d);
+      const [x1, y1] = P(cx, cy, R - 4, a), [x2, y2] = P(cx, cy, R - (big ? 16 : 9), a);
+      g.strokeStyle = big ? '#5a6a92' : '#2c3a5e'; g.lineWidth = big ? 2 : 1;
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      if (big) {
+        const [tx, ty] = P(cx, cy, R - 30, a);
+        g.fillStyle = '#6b7aa0'; g.font = '600 11px Segoe UI'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(d > 180 ? (d - 360) + '°' : d + '°', tx, ty);
+      }
+    }
+
+    const band = R - 48;          // overlay radius
+    // mode overlays
+    if (mode === 'notch' || mode === 'ratchet') {
+      const s = p.step;
+      const n = Math.round(360 / s);
+      g.strokeStyle = mode === 'notch' ? 'rgba(45,212,191,.75)' : 'rgba(96,165,250,.8)';
+      g.lineWidth = s < 1.5 ? 1 : 2;
+      for (let i = 0; i < n; i++) {
+        const a = d2r(i * s);
+        const [x1, y1] = P(cx, cy, band + 6, a), [x2, y2] = P(cx, cy, band - 6, a);
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+      if (mode === 'ratchet') {
+        g.strokeStyle = COL.blue; g.lineWidth = 3;
+        const a0 = d2r(-25), a1 = d2r(25);
+        arc(g, cx, cy, band - 22, p.dir > 0 ? a0 : a1, p.dir > 0 ? a1 : a0); g.stroke();
+        const [ax, ay] = P(cx, cy, band - 22, p.dir > 0 ? a1 : a0);
+        g.fillStyle = COL.blue; g.beginPath(); g.arc(ax, ay, 5, 0, TAU); g.fill();
+      }
+    }
+    if (mode === 'switch') {
+      const s = 360 / p.n, cur = Math.round(r2d(rel) / s);
+      for (let i = 0; i < p.n; i++) {
+        const a = d2r(i * s), [x, y] = P(cx, cy, band, a);
+        const on = ((cur % p.n) + p.n) % p.n === i;
+        g.fillStyle = on ? COL.teal : '#24406a';
+        g.shadowColor = on ? COL.teal : 'transparent'; g.shadowBlur = on ? 14 : 0;
+        g.beginPath(); g.arc(x, y, on ? 8 : 6, 0, TAU); g.fill();
+      }
+      g.shadowBlur = 0;
+    }
+    if (mode === 'endstop') {
+      const Rr = d2r(p.range), cu = d2r(p.cushion);
+      g.lineWidth = 12; g.lineCap = 'butt';
+      g.strokeStyle = 'rgba(45,212,191,.18)'; arc(g, cx, cy, band, -Rr + cu, Rr - cu); g.stroke();
+      for (const sgn of [1, -1]) {
+        const steps = 12;
+        for (let i = 0; i < steps; i++) {
+          const f0 = i / steps, f1 = (i + 1) / steps;
+          g.strokeStyle = heatSmooth(0.3 + 0.7 * f1);
+          arc(g, cx, cy, band, sgn * (Rr - cu + cu * f0), sgn * (Rr - cu + cu * f1)); g.stroke();
+        }
+        if (p.range < 180) {
+          g.strokeStyle = 'rgba(239,68,68,.25)';
+          arc(g, cx, cy, band, sgn * Rr, sgn * Math.PI); g.stroke();
+        }
+        const [x1, y1] = P(cx, cy, band + 12, sgn * Rr), [x2, y2] = P(cx, cy, band - 12, sgn * Rr);
+        g.strokeStyle = COL.red; g.lineWidth = 3; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+        g.lineWidth = 12;
+      }
+    }
+    if (mode === 'magnet') {
+      const Rr = d2r(p.range), reach = Math.min(d2r(p.reach), Rr);
+      g.lineWidth = 12; g.lineCap = 'butt';
+      for (const sgn of [1, -1]) {
+        const steps = 14;
+        for (let i = 0; i < steps; i++) {
+          const f0 = i / steps, f1 = (i + 1) / steps;
+          g.strokeStyle = heatSmooth(0.15 + 0.85 * Math.pow(f1, 2));
+          arc(g, cx, cy, band, sgn * (Rr - reach + reach * f0), sgn * (Rr - reach + reach * f1)); g.stroke();
+        }
+        if (p.range < 180) {
+          g.strokeStyle = 'rgba(239,68,68,.25)';
+          arc(g, cx, cy, band, sgn * Rr, sgn * Math.PI); g.stroke();
+        }
+        // the magnet: red / grey U at the end line
+        const [mx, my] = P(cx, cy, band, sgn * Rr);
+        g.save(); g.translate(mx, my); g.rotate(sgn * Rr);
+        g.fillStyle = COL.red; g.fillRect(-9, -14, 18, 10);
+        g.fillStyle = '#c8d1e6'; g.fillRect(-9, 4, 18, 10);
+        g.restore();
+      }
+      // middle deadband: the only place it may rest away from a magnet
+      if (p.dead > 0) {
+        const D = Math.min(d2r(p.dead), 0.8 * Rr);
+        g.strokeStyle = 'rgba(52,211,153,.55)'; g.lineWidth = 12;
+        arc(g, cx, cy, band, -D, D); g.stroke();
+      }
+    }
+    if (mode === 'texture') {
+      const gr = p.grain, n = Math.min(720, Math.round(360 / gr));
+      g.strokeStyle = 'rgba(167,139,250,.6)'; g.lineWidth = 1.5;
+      for (let i = 0; i < n; i++) {
+        const deg = i * 360 / n, v = Math.abs(Math.sin(i * 12.9898) * 43758.5453 % 1);
+        const a = d2r(deg), [x1, y1] = P(cx, cy, band - 4, a), [x2, y2] = P(cx, cy, band + 2 + v * 10 * p.rough / 100, a);
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+    }
+    if (mode === 'spring' || mode === 'pid') {
+      const f = cap > 0 ? Math.abs(ctl.effT) / cap : 0;
+      const a = clamp(rel, -TAU * 0.999, TAU * 0.999);
+      g.lineWidth = 12; g.lineCap = 'round';
+      g.strokeStyle = heatSmooth(f); g.shadowColor = heatSmooth(f); g.shadowBlur = 12;
+      if (Math.abs(a) > 0.002) { arc(g, cx, cy, band, 0, a); g.stroke(); }
+      g.shadowBlur = 0; g.lineCap = 'butt';
+    }
+    if (mode === 'flywheel') {
+      const va = ctl.st.wvAngle === null || ctl.st.wvAngle === undefined ? rel : ctl.st.wvAngle;   // v0.3.1: the wheel IS the knob
+      g.strokeStyle = 'rgba(96,165,250,.55)'; g.lineWidth = 3;
+      g.beginPath(); g.arc(cx, cy, band, 0, TAU); g.stroke();
+      for (let i = 0; i < 6; i++) {
+        const a = va + i * TAU / 6, [x1, y1] = P(cx, cy, band - 10, a), [x2, y2] = P(cx, cy, band + 10, a);
+        g.lineWidth = 6; g.strokeStyle = 'rgba(96,165,250,.8)';
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+    }
+
+    if (mode === 'menu') {
+      const sp = d2r(p.step), n = Math.round(p.n), idx = ctl.st.menuIdx || 0;
+      for (let i = 0; i < n; i++) {
+        const [x, y] = P(cx, cy, band, i * sp), on = i === idx;
+        g.fillStyle = on ? COL.teal : '#24406a'; g.shadowColor = on ? COL.teal : 'transparent'; g.shadowBlur = on ? 14 : 0;
+        g.beginPath(); g.arc(x, y, on ? 7 : 5, 0, TAU); g.fill();
+      }
+      g.shadowBlur = 0;
+      for (const a of [-sp / 2, (n - 1) * sp + sp / 2]) {
+        const [x1, y1] = P(cx, cy, band + 12, a), [x2, y2] = P(cx, cy, band - 12, a);
+        g.strokeStyle = COL.red; g.lineWidth = 3; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+    }
+    if (mode === 'radio') {
+      // stations sit at fixed places on a multi-turn dial: show the ones within half a turn of the knob
+      const sp = TAU / p.n, k0 = Math.round(rel / sp);
+      for (let k = k0 - Math.ceil(p.n / 2); k <= k0 + Math.ceil(p.n / 2); k++) {
+        const a = (k + 0.35 * HK.hash(k * 7.3 + 1.1)) * sp;
+        if (Math.abs(a - rel) > Math.PI) continue;
+        const on = k === ctl.st.station, [x, y] = P(cx, cy, band, a);
+        g.fillStyle = on ? COL.amber : 'rgba(245,158,11,.35)'; g.beginPath(); g.arc(x, y, on ? 7 : 4, 0, TAU); g.fill();
+      }
+    }
+    if (mode === 'bungee') {
+      const S = d2r(p.slack), L = d2r(p.stretch);
+      g.lineWidth = 12; g.lineCap = 'butt';
+      g.strokeStyle = 'rgba(52,211,153,.35)'; arc(g, cx, cy, band, -S, S); g.stroke();
+      for (const sgn of [1, -1]) {
+        for (let i = 0; i < 12; i++) {
+          g.strokeStyle = heatSmooth(Math.pow((i + 1) / 12, 2));
+          arc(g, cx, cy, band, sgn * (S + L * i / 12), sgn * (S + L * (i + 1) / 12)); g.stroke();
+        }
+      }
+    }
+    if (mode === 'safe') {
+      // numbers are printed on the knob and turn with it; read the number under the teal marker at the top
+      const sp = TAU / 100;
+      for (let k = 0; k < 100; k++) {
+        const a = rel - k * sp, big = k % 10 === 0;
+        const [x1, y1] = P(cx, cy, band + 8, a), [x2, y2] = P(cx, cy, band - (big ? 10 : 3), a);
+        g.strokeStyle = big ? '#c8d1e6' : '#4a5a82'; g.lineWidth = big ? 2 : 1;
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+        if (big) {
+          const [tx, ty] = P(cx, cy, band - 22, a);
+          g.fillStyle = '#c8d1e6'; g.font = '600 11px Segoe UI'; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillText(String(k), tx, ty);
+        }
+      }
+    }
+    if (mode === 'drone') {
+      // side view: the drone's arm tilts by its body angle; the dashed line is where your hand holds it
+      const body = ctl.st.db === null || ctl.st.db === undefined ? rel : ctl.st.db;
+      const L = band - 10;
+      g.save(); g.translate(cx, cy);
+      g.strokeStyle = 'rgba(167,139,250,.6)'; g.setLineDash([5, 5]); g.lineWidth = 2;
+      g.beginPath(); g.moveTo(-L * Math.cos(rel), -L * Math.sin(rel)); g.lineTo(L * Math.cos(rel), L * Math.sin(rel)); g.stroke();
+      g.setLineDash([]);
+      g.rotate(body);
+      g.strokeStyle = ctl.st.crash ? COL.red : '#c8d1e6'; g.lineWidth = 6; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(-L, 0); g.lineTo(L, 0); g.stroke();
+      const u = ctl.st.pid && ctl.st.pid.u || 0, tilt = clamp(u / HK.C.DRONE_U, -1, 1);
+      for (const s of [-1, 1]) {           // props: brighter on the side pushing up harder
+        const f = 0.5 + 0.5 * s * tilt;
+        g.fillStyle = `rgba(45,212,191,${0.25 + 0.6 * f})`;
+        g.beginPath(); g.ellipse(s * L, -10, 26, 5, 0, 0, TAU); g.fill();
+        g.fillStyle = '#c8d1e6'; g.fillRect(s * L - 4, -10, 8, 10);
+      }
+      g.fillStyle = '#1a2650'; g.strokeStyle = '#c8d1e6'; g.lineWidth = 2;
+      g.beginPath(); g.roundRect ? g.roundRect(-22, -12, 44, 24, 6) : g.rect(-22, -12, 44, 24); g.fill(); g.stroke();
+      g.restore(); g.lineCap = 'butt';
+    }
+
+    if (mode === 'safe' && ctl.st.safeOpen) {
+      // v0.3.1 unlock animation: bolts slide out, rings and sparks burst, then a steady green glow
+      if (!safeWasOpen) safeOpenAt = performance.now();
+      const t = (performance.now() - safeOpenAt) / 1000, ease = x => 1 - Math.pow(1 - Math.min(1, x), 3);
+      g.save();
+      for (let i = 0; i < 3; i++) {                      // shock rings
+        const f = (t * 0.9 + i * 0.22) % 1.2;
+        if (t < 2.4) {
+          g.strokeStyle = `rgba(250,204,21,${Math.max(0, 0.7 - f * 0.6)})`; g.lineWidth = 6 - 4 * f;
+          g.beginPath(); g.arc(cx, cy, R * 0.25 + f * R * 0.75, 0, TAU); g.stroke();
+        }
+      }
+      for (let k = 0; k < 8; k++) {                      // eight bolts retracting
+        const a = k * TAU / 8 + Math.PI / 8, r0 = R * 0.38 + ease(t / 0.8) * R * 0.28;
+        const [x, y] = P(cx, cy, r0, a);
+        g.save(); g.translate(x, y); g.rotate(a);
+        g.fillStyle = '#c8d1e6'; g.strokeStyle = '#6b7aa0'; g.lineWidth = 2;
+        g.fillRect(-7, -R * 0.12, 14, R * 0.24); g.strokeRect(-7, -R * 0.12, 14, R * 0.24);
+        g.restore();
+      }
+      if (t < 1.6) {                                     // sparks
+        for (let k = 0; k < 28; k++) {
+          const a = k * 2.399, d = t * R * (0.6 + 0.4 * ((k * 37) % 10) / 10);
+          const [x, y] = P(cx, cy, d, a);
+          g.fillStyle = `rgba(253,224,71,${1 - t / 1.6})`;
+          g.beginPath(); g.arc(x, y, 3, 0, TAU); g.fill();
+        }
+      }
+      const glow = 0.5 + 0.5 * Math.sin(t * 3);
+      g.strokeStyle = `rgba(34,197,94,${0.4 + 0.4 * glow})`; g.lineWidth = 10; g.shadowColor = '#22c55e'; g.shadowBlur = 20 + 10 * glow;
+      g.beginPath(); g.arc(cx, cy, R - 6, 0, TAU); g.stroke();
+      g.restore();
+      if (t < 2.5) {
+        g.fillStyle = `rgba(250,204,21,${Math.min(1, 2.5 - t)})`; g.font = `800 ${Math.round(R * 0.13)}px Segoe UI`;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText('UNLOCKED', cx, cy - R * 0.75 - 8 * ease(t));
+      }
+    }
+    safeWasOpen = mode === 'safe' && !!ctl.st.safeOpen;
+    if (mode === 'backlash') {
+      // v0.3.2 (psionic001: "traditional shaped gear teeth", "the teeth move through each other"): real spur-gear
+      // proportions (stub teeth: addendum 0.8 m, dedendum 1 m, 20 deg straight flanks). Tooth thicknesses add up to the
+      // pitch minus the play, so the teeth can only touch, never overlap: the gap you see IS the play.
+      // The knob is the big gear; a ~30 deg slice of the load's gear (twice the size) meshes at the top right.
+      const play = d2r(p.play), N = Math.max(10, Math.round(TAU / Math.max(d2r(12), play * 5))), pt = TAU / N;
+      const Rg = band - 14, m = Rg * pt / Math.PI, Rs = 2 * Rg, ptS = pt / 2;
+      const tTh = (pt - play) / 2;                       // each gear's tooth, in the big gear's pitch angle
+      // v0.3.3 (psionic001: "the graphics should not overrun each other"): the load gear is drawn no further from the knob than
+      // the play allows. The physics lets the knob press up to ~20 deg into the load (the honey spring's stretch); that
+      // squeeze is not drawn as teeth passing through each other.
+      const gaRaw = ctl.st.ga === null || ctl.st.ga === undefined ? rel : ctl.st.ga;
+      const ga = rel - clamp(rel - gaRaw, -play / 2, play / 2);
+      const c45 = Math.PI / 4, [lx, ly] = P(cx, cy, Rg + Rs, c45);
+      const tanA = Math.tan(d2r(20)), ADD = 0.8, DED = 1.0;     // stub teeth: chunky, like a gearbox
+      // outline radius at angle a of a gear (pitch radius R, tooth pitch pa, tooth centres at ph + k pa,
+      // tooth thickness on the pitch circle hw2 as an arc length)
+      const rAt = (a, R, pa, ph, hw2) => {
+        let d = (a - ph) / pa; d = (d - Math.round(d)) * pa;            // angle to the nearest tooth centre
+        return clamp(R + (hw2 / 2 - Math.abs(d) * R) / tanA, R - DED * m, R + ADD * m);
+      };
+      const gearShape = (gx, gy, R, pa, ph, hw2, a0, a1, rim) => {
+        const n = Math.ceil((a1 - a0) / d2r(0.4));
+        g.beginPath();
+        for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n, [x, y] = P(gx, gy, rAt(a, R, pa, ph, hw2), a); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+        if (a1 - a0 >= TAU - 1e-9) { g.closePath(); const [x, y] = P(gx, gy, rim, 0); g.moveTo(x, y); g.arc(gx, gy, rim, -Math.PI / 2, -Math.PI / 2 - TAU, true); }
+        else { for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * i / n, [x, y] = P(gx, gy, rim, a); g.lineTo(x, y); } }
+        g.closePath();
+      };
+      // big gear (the knob): teeth at rel + k pt
+      gearShape(cx, cy, Rg, pt, rel, tTh * Rg, 0, TAU, Rg - DED * m - 16);
+      const gg = g.createRadialGradient(cx, cy, Rg - 2 * m - 16, cx, cy, Rg + m);
+      gg.addColorStop(0, '#475569'); gg.addColorStop(1, '#cbd5e1');
+      g.fillStyle = gg; g.fill('evenodd'); g.strokeStyle = '#0f172a'; g.lineWidth = 1.2; g.stroke();
+      // load gear slice: its gaps line up with the big gear's teeth when rel = ga (the middle of the play).
+      // Rolling: a big-gear angle x near the mesh maps to load angle PI + c45 - (Rg/Rs)(x - c45).
+      const phS = Math.PI + c45 - (Rg / Rs) * (ga + pt / 2 - c45), span = Math.max(d2r(16), 1.6 * ptS);   // ~3 teeth
+      gearShape(lx, ly, Rs, ptS, phS, tTh * Rg, Math.PI + c45 - span, Math.PI + c45 + span, Rs - DED * m - 22);
+      const lg = g.createLinearGradient(...P(lx, ly, Rs - 2 * m - 22, Math.PI + c45), ...P(lx, ly, Rs + m, Math.PI + c45));
+      lg.addColorStop(0, '#92400e'); lg.addColorStop(1, '#fbbf24');
+      g.fillStyle = lg; g.fill(); g.strokeStyle = '#1c1917'; g.lineWidth = 1.2; g.stroke();
+      const loose = Math.abs(r2d(rel - ga)) < r2d(play) / 2 - 0.3;
+      g.fillStyle = loose ? COL.teal : COL.amber; g.font = '600 12px Segoe UI'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const [tx, ty] = P(cx, cy, Rg + ADD * m + 16, -c45);
+      g.fillText(loose ? 'in the play' : 'driving the load', tx, ty);
+    }
+
+    // zero marker
+    {
+      const [x, y] = P(cx, cy, R + 2, 0);
+      g.fillStyle = COL.teal; g.beginPath();
+      g.moveTo(x, y + 2); g.lineTo(x - 8, y - 10); g.lineTo(x + 8, y - 10); g.closePath(); g.fill();
+    }
+
+    // clock-spring coil (Spring and Learn PID): outer end fixed at zero, inner end on the knob.
+    // Tighter as you wind, thicker for a stiffer spring, coloured by tension.
+    if (mode === 'spring' || mode === 'pid') {
+      const stiff = mode === 'spring' ? p.stiff : p.p;
+      const f = cap > 0 ? Math.abs(ctl.effT) / cap : 0;
+      const rIn = R * 0.42 + 8, rOut = band - 16;
+      const BASE = 4;                                     // coils when unwound
+      const sweep = Math.max(TAU * 0.6, TAU * BASE + rel); // total angle from outer to inner end
+      const steps = Math.min(1600, Math.ceil(sweep / 0.04));
+      g.lineWidth = 0.8 + 6 * stiff / 100;
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.strokeStyle = heatSmooth(f); g.globalAlpha = 0.85;
+      g.shadowColor = heatSmooth(f); g.shadowBlur = 6;
+      g.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps, [x, y] = P(cx, cy, lerp(rOut, rIn, t), t * sweep);
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke(); g.globalAlpha = 1; g.shadowBlur = 0; g.lineCap = 'butt';
+      // anchor pin at zero
+      const [ax, ay] = P(cx, cy, rOut, 0);
+      g.fillStyle = '#c8d1e6'; g.beginPath(); g.arc(ax, ay, 4 + 2 * stiff / 100, 0, TAU); g.fill();
+    }
+
+    // hex nut (Ratchet): turns only while it is being tightened; colour = how tight it is
+    if (mode === 'ratchet') {
+      const nr = band - 34, na = p.dir * (ctl.st.nut || 0);
+      const tight = Math.min(1, (ctl.st.nut || 0) / (3 * TAU));
+      const ng = g.createLinearGradient(cx - nr, cy - nr, cx + nr, cy + nr);
+      ng.addColorStop(0, '#8a96b3'); ng.addColorStop(0.5, '#4b5675'); ng.addColorStop(1, '#2a3350');
+      g.fillStyle = ng; g.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const [x, y] = P(cx, cy, nr, na + i * TAU / 6 + TAU / 12);
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.closePath(); g.fill();
+      g.strokeStyle = heatSmooth(0.15 + 0.85 * tight); g.lineWidth = 3; g.stroke();
+      g.fillStyle = COL.text; g.font = '600 13px system-ui, sans-serif'; g.textAlign = 'center';
+      const [lx, ly] = P(cx, cy, nr + 0.0, Math.PI);
+      g.fillText(`nut ${((ctl.st.nut || 0) / TAU).toFixed(2)} turns`, lx, ly + 18);
+    }
+
+    // knob (knurled)
+    const kr = R * 0.42;
+    grd = g.createRadialGradient(cx - kr * 0.3, cy - kr * 0.4, kr * 0.1, cx, cy, kr);
+    grd.addColorStop(0, '#5b6888'); grd.addColorStop(0.7, '#2a3350'); grd.addColorStop(1, '#151b2e');
+    g.fillStyle = grd; g.beginPath(); g.arc(cx, cy, kr, 0, TAU); g.fill();
+    g.strokeStyle = '#0a0f1e'; g.lineWidth = 1.5;
+    for (let i = 0; i < 60; i++) {
+      const a = rel + i * TAU / 60, [x1, y1] = P(cx, cy, kr, a), [x2, y2] = P(cx, cy, kr - 7, a);
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    }
+    g.strokeStyle = '#3a4566'; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, kr, 0, TAU); g.stroke();
+    // pointer line on knob
+    {
+      const [x1, y1] = P(cx, cy, kr * 0.62, rel), [x2, y2] = P(cx, cy, kr - 10, rel);
+      g.strokeStyle = COL.teal; g.lineWidth = 4; g.lineCap = 'round';
+      g.shadowColor = COL.teal; g.shadowBlur = 10;
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.shadowBlur = 0; g.lineCap = 'butt';
+    }
+    // needle on the band
+    {
+      const [x, y] = P(cx, cy, band, rel);
+      g.fillStyle = '#fff'; g.shadowColor = COL.teal; g.shadowBlur = 16;
+      g.beginPath(); g.arc(x, y, 7, 0, TAU); g.fill(); g.shadowBlur = 0;
+    }
+    // hand ghost
+    if (hand.down) {
+      const ha = sim.hand.target - ctl.zero, [x, y] = P(cx, cy, band, ha);
+      g.strokeStyle = 'rgba(167,139,250,.6)'; g.lineWidth = 3; g.setLineDash([4, 5]);
+      arc(g, cx, cy, band, Math.min(rel, ha), Math.max(rel, ha)); g.stroke(); g.setLineDash([]);
+      g.fillStyle = 'rgba(167,139,250,.9)'; g.beginPath(); g.arc(x, y, 9, 0, TAU); g.fill();
+      g.fillStyle = '#1b1240'; g.font = '700 9px Segoe UI'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('✋', x, y + 1);
+    }
+
+    // centre readout
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    const deg = r2d(rel);
+    if (mode === 'safe') {                                   // v0.3.1: the dial number, big, in the middle
+      g.fillStyle = ctl.st.safeOpen ? '#22c55e' : COL.text; g.font = `800 ${Math.round(kr * 0.5)}px Segoe UI`;
+      g.fillText(ctl.st.safeOpen ? 'OPEN' : String(safeNumber()).padStart(2, '0'), cx, cy - kr * 0.08);
+      g.fillStyle = COL.dim; g.font = `600 ${Math.round(kr * 0.12)}px Segoe UI`;
+      g.fillText(ctl.st.safeOpen ? 'click here to lock' : ['1st number', '2nd number', '3rd number'][ctl.st.safeStage || 0], cx, cy + kr * 0.28);
+    } else if (mode === 'flywheel') {                         // v0.3.3 (psionic001): the wheel's speed, 2 decimals, in the middle
+      const rpm = (ctl.st.wv || 0) * 60 / TAU;
+      g.fillStyle = COL.text; g.font = `800 ${Math.round(kr * 0.3)}px Segoe UI`;
+      g.fillText((Math.abs(rpm) < 0.005 ? 0 : rpm).toFixed(2), cx, cy - kr * 0.16);
+      g.fillStyle = COL.dim; g.font = `600 ${Math.round(kr * 0.13)}px Segoe UI`;
+      g.fillText('rpm', cx, cy + kr * 0.08);
+      g.font = `600 ${Math.round(kr * 0.12)}px Segoe UI`;
+      g.fillText((deg >= 0 ? '+' : '') + deg.toFixed(1) + '°', cx, cy + kr * 0.27);
+      const Tshow = steady('dialT', ctl.out);
+      g.fillStyle = heatSmooth(cap > 0 ? Math.abs(Tshow) / cap : 0);
+      g.font = `700 ${Math.round(kr * 0.14)}px Segoe UI`;
+      g.fillText((Math.abs(Tshow) < 0.0005 ? 0 : Tshow).toFixed(3) + ' N·m', cx, cy + kr * 0.46);
+    } else {
+      g.fillStyle = COL.text; g.font = `700 ${Math.round(kr * 0.34)}px Segoe UI`;
+      g.fillText((deg >= 0 ? '+' : '') + deg.toFixed(1) + '°', cx, cy - kr * 0.12);
+      g.fillStyle = COL.dim; g.font = `600 ${Math.round(kr * 0.13)}px Segoe UI`;
+      const turns = Math.trunc(deg / 360);
+      g.fillText(turns ? `${turns > 0 ? '+' : ''}${turns} turn${Math.abs(turns) > 1 ? 's' : ''}` : 'from zero', cx, cy + kr * 0.16);
+      const Tshow = steady('dialT', ctl.out);
+      g.fillStyle = heatSmooth(cap > 0 ? Math.abs(Tshow) / cap : 0);
+      g.font = `700 ${Math.round(kr * 0.16)}px Segoe UI`;
+      g.fillText((Math.abs(Tshow) < 0.0005 ? 0 : Tshow).toFixed(3) + ' N·m', cx, cy + kr * 0.42);
+    }
+
+    if (performance.now() < flashUntil) {
+      g.fillStyle = COL.teal; g.font = '700 16px Segoe UI';
+      g.fillText(flashMsg, cx, cy - kr - 18);
+    }
+  }
+
+  // ---------------- Torque bar ----------------
+  function drawTorque() {
+    const { g, w, h } = fit($('gTorque'));
+    g.clearRect(0, 0, w, h);
+    const cap = ctl.capNm(), Traw = steady('barT', ctl.out), T = Math.abs(Traw) < 0.0005 ? 0 : Traw, f = cap > 0 ? Math.abs(T) / cap : 0;
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.fillStyle = heatSmooth(f); g.font = '700 26px Segoe UI';
+    g.fillText(T.toFixed(3), 0, 34);
+    g.fillStyle = COL.dim; g.font = '600 12px Segoe UI';
+    g.fillText('N·m   ' + (T / C.RATED_NM * 100).toFixed(1) + ' % rated', 0, 52);
+    const y = h - 50, bh = 18, x0 = 4, x1 = w - 4, mid = (x0 + x1) / 2, half = (x1 - x0) / 2;
+    g.fillStyle = '#0b1224'; roundRect(g, x0, y, x1 - x0, bh, 9); g.fill();
+    // zones
+    for (const sgn of [1, -1]) {
+      g.fillStyle = 'rgba(245,158,11,.12)'; g.fillRect(mid + sgn * half * 0.6, y, sgn * half * 0.3, bh);
+      g.fillStyle = 'rgba(239,68,68,.15)'; g.fillRect(mid + sgn * half * 0.9, y, sgn * half * 0.1 - sgn * 4, bh);
+    }
+    const len = clamp(cap > 0 ? T / cap : 0, -1, 1) * half;
+    const lg = g.createLinearGradient(mid, 0, mid + (len || 1), 0);
+    lg.addColorStop(0, COL.green); lg.addColorStop(1, heatSmooth(f));
+    g.fillStyle = lg; g.shadowColor = heatSmooth(f); g.shadowBlur = 10;
+    g.fillRect(Math.min(mid, mid + len), y + 3, Math.abs(len), bh - 6); g.shadowBlur = 0;
+    g.fillStyle = '#fff'; g.fillRect(mid - 1, y - 4, 2, bh + 8);
+    g.fillStyle = COL.dim; g.font = '600 11px Segoe UI'; g.textAlign = 'center';
+    g.fillText('−' + cap.toFixed(2), x0 + 18, y + bh + 16);
+    g.fillText('0', mid, y + bh + 16);
+    g.fillText('+' + cap.toFixed(2), x1 - 18, y + bh + 16);
+    g.fillText('cap ' + ctl.capPct + ' %', mid, y - 10);
+  }
+  function roundRect(g, x, y, w, h, r) {
+    g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  }
+
+  // ---------------- Motor torque meter: the whole motor range ----------------
+  // Scale = the motor's peak (8.36 N·m). Marks: rated (2.39 N·m = 100 %), the drive's ceiling
+  // (6072h, 300 % on the bench drive), the app's hard cap (50 %). The teal band is the cap in use.
+  const meter = { peakPos: 0, peakNeg: 0, knobMm: +(localStorage.getItem('hkl-knob-mm') || 50) };
+  $('meterKnob').value = meter.knobMm;
+  $('meterKnob').onchange = e => { meter.knobMm = clamp(+e.target.value || 50, 10, 300); localStorage.setItem('hkl-knob-mm', meter.knobMm); };
+  $('meterReset').onclick = () => { meter.peakPos = meter.peakNeg = 0; };
+  function drawMeter() {
+    const { g, w, h } = fit($('gMeter'));
+    g.clearRect(0, 0, w, h);
+    const PEAK = C.PEAK_NM || 8.36, R = C.RATED_NM;
+    const x0 = 10, x1 = w - 10, mid = (x0 + x1) / 2, half = (x1 - x0) / 2;
+    const X = nm => mid + clamp(nm / PEAK, -1, 1) * half;
+    const y = 30, bh = 22;
+    g.fillStyle = '#0b1224'; roundRect(g, x0, y, x1 - x0, bh, 8); g.fill();
+    // zones: beyond rated (amber), beyond drive ceiling (red)
+    const ceil = 3 * R;
+    for (const s of [1, -1]) {
+      g.fillStyle = 'rgba(245,158,11,.10)'; g.fillRect(X(s * R), y, X(s * ceil) - X(s * R), bh);
+      g.fillStyle = 'rgba(239,68,68,.16)'; g.fillRect(X(s * ceil), y, X(s * PEAK) - X(s * ceil), bh);
+    }
+    // cap band
+    const cap = ctl.capNm();
+    g.fillStyle = 'rgba(45,212,191,.22)'; g.fillRect(X(-cap), y, X(cap) - X(-cap), bh);
+    // ticks + labels
+    g.font = '600 10.5px Segoe UI'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    const tick = (nm, label, col) => {
+      for (const s of nm ? [1, -1] : [1]) {
+        const x = X(s * nm);
+        g.fillStyle = col; g.fillRect(x - 1, y - 6, 2, bh + 12);
+        if (label) g.fillText((s < 0 && nm ? '−' : '') + label, x, s > 0 ? y - 10 : y + bh + 18);
+      }
+    };
+    tick(0, '0', '#fff');
+    tick(C.HARD_CAP_PCT / 100 * R, 'app max ' + C.HARD_CAP_PCT + '%', 'rgba(45,212,191,.8)');
+    tick(R, 'rated ' + R.toFixed(2), COL.amber);
+    tick(ceil, 'drive 300%', COL.red);
+    tick(PEAK, 'peak ' + PEAK.toFixed(2), '#7f1d1d');
+    // bars: app command (teal, top half) and drive report (amber, bottom half)
+    const cmd = ctl.out, drv = ctl.driveTqNm;
+    g.fillStyle = COL.teal; g.shadowColor = COL.teal; g.shadowBlur = 8;
+    g.fillRect(Math.min(mid, X(cmd)), y + 3, Math.abs(X(cmd) - mid), bh / 2 - 4);
+    if (drv != null) {
+      g.fillStyle = COL.amber; g.shadowColor = COL.amber;
+      g.fillRect(Math.min(mid, X(drv)), y + bh / 2 + 1, Math.abs(X(drv) - mid), bh / 2 - 4);
+      meter.peakPos = Math.max(meter.peakPos, drv); meter.peakNeg = Math.min(meter.peakNeg, drv);
+    }
+    g.shadowBlur = 0;
+    for (const p of [meter.peakPos, meter.peakNeg]) if (p) { g.fillStyle = '#fff'; g.fillRect(X(p) - 1.5, y - 2, 3, bh + 4); }
+    // readouts
+    const pc = nm => (nm / R * 100).toFixed(1) + ' %';
+    const txt = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+    txt('mrCmd', cmd.toFixed(3) + ' N·m · ' + pc(cmd));
+    txt('mrDrv', drv == null ? 'no drive (simulator)' : drv.toFixed(3) + ' N·m · ' + pc(drv));
+    const pk = Math.max(meter.peakPos, -meter.peakNeg);
+    txt('mrPeak', drv == null ? '–' : pk.toFixed(3) + ' N·m · ' + pc(pk));
+    const ref = drv == null ? Math.abs(cmd) : Math.abs(drv), r = meter.knobMm / 2000;
+    txt('mrRim', (ref / r).toFixed(0) + ' N ≈ ' + (ref / r / 9.81).toFixed(1) + ' kg pull');
+  }
+
+  // ---------------- Speed gauge ----------------
+  function drawSpeed() {
+    const { g, w, h } = fit($('gSpeed'));
+    g.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h * 0.62, r = Math.min(w / 2 - 8, h * 0.55);
+    const max = ctl.tripRpm * 1.25, rpm = Math.abs(toRpm(ctl.w));
+    const A0 = -2.2, A1 = 2.2, aOf = v => lerp(A0, A1, clamp(v / max, 0, 1));
+    g.lineCap = 'round'; g.lineWidth = 10;
+    g.strokeStyle = '#1d2947'; arc(g, cx, cy, r, A0, A1); g.stroke();
+    g.strokeStyle = 'rgba(239,68,68,.35)'; arc(g, cx, cy, r, aOf(ctl.tripRpm), A1); g.stroke();
+    const f = rpm / ctl.tripRpm;
+    g.strokeStyle = f > 0.85 ? COL.red : f > 0.6 ? COL.amber : COL.blue;
+    g.shadowColor = g.strokeStyle; g.shadowBlur = 10;
+    if (rpm > 1.5) { arc(g, cx, cy, r, A0, aOf(rpm)); g.stroke(); }   // ignore encoder noise (±1 count ≈ ±0.5 rpm)
+    g.shadowBlur = 0; g.lineCap = 'butt';
+    const [tx1, ty1] = P(cx, cy, r + 9, aOf(ctl.tripRpm)), [tx2, ty2] = P(cx, cy, r - 9, aOf(ctl.tripRpm));
+    g.strokeStyle = COL.red; g.lineWidth = 3; g.beginPath(); g.moveTo(tx1, ty1); g.lineTo(tx2, ty2); g.stroke();
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = COL.text; g.font = '700 22px Segoe UI'; g.fillText(rpm > 1.5 ? Math.round(rpm) : 0, cx, cy - 4);
+    g.fillStyle = COL.dim; g.font = '600 11px Segoe UI'; g.fillText('rpm', cx, cy + 14);
+    g.fillStyle = COL.red; g.fillText('trip ' + ctl.tripRpm, cx, cy + r * 0.62 + 8);
+  }
+
+  // ---------------- Cap use ----------------
+  function drawCap() {
+    const { g, w, h } = fit($('gCap'));
+    g.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - 10, f = ctl.capUse;
+    g.lineWidth = 10; g.strokeStyle = '#1d2947'; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.stroke();
+    g.strokeStyle = heatSmooth(f * 1.2); g.lineCap = 'round';
+    if (f > 0.005) { arc(g, cx, cy, r, 0, f * TAU); g.stroke(); }
+    g.lineCap = 'butt';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = COL.text; g.font = '700 20px Segoe UI'; g.fillText(Math.round(f * 100) + '%', cx, cy - 4);
+    g.fillStyle = ctl.atCap ? COL.red : COL.dim; g.font = '600 10px Segoe UI';
+    g.fillText(ctl.atCap ? 'AT CAP' : 'at cap', cx, cy + 14);
+  }
+
+  // ---------------- Feel panel ----------------
+  function feelTitle(id) {
+    return ({ spring: 'Angle trace (return to zero)', pid: 'PID trace · angle and P / I / D',
+      flywheel: 'Flywheel · virtual wheel vs shaft', nonnewt: 'Feel curve · resistance vs speed',
+      drag: 'Feel curve · resistance vs speed', setpos: 'Feel curve · resistance vs speed',
+      notch: 'Detent landscape · ball = shaft, ✋ = your hand', switch: 'Detent landscape · ball = shaft, ✋ = your hand',
+      endstop: 'Feel curve · torque vs angle', magnet: 'Feel curve · torque vs angle',
+      ratchet: 'Feel curve · torque vs angle',
+      texture: 'Texture landscape · ball = shaft, ✋ = your hand', free: 'Speed trace',
+      drone: 'Drone trace · body angle, knob and P / I / D', menu: 'Feel curve · torque vs angle',
+      radio: 'Feel curve · torque vs angle (stations pull you in)', bungee: 'Feel curve · torque vs angle',
+      backlash: 'Feel curve · load resistance vs speed', safe: 'Feel curve · torque vs angle' })[id] || 'Feel';
+  }
+
+  function axes(g, x0, y0, x1, y1) {
+    g.strokeStyle = '#1d2947'; g.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) { const y = lerp(y0, y1, i / 4); g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke(); }
+    g.strokeStyle = '#33456e'; g.beginPath(); g.moveTo(x0, (y0 + y1) / 2); g.lineTo(x1, (y0 + y1) / 2); g.stroke();
+  }
+  function label(g, t, x, y, c, align) { g.fillStyle = c || COL.dim; g.font = '600 10.5px Segoe UI'; g.textAlign = align || 'left'; g.textBaseline = 'middle'; g.fillText(t, x, y); }
+
+  function drawFeel() {
+    const { g, w, h } = fit($('gFeel'));
+    g.clearRect(0, 0, w, h);
+    const x0 = 36, x1 = w - 8, y0 = 6, y1 = h - 18, ym = (y0 + y1) / 2;
+    axes(g, x0, y0, x1, y1);
+    const mode = ctl.mode, p = ctl.params[mode], cap = Math.max(ctl.capNm(), 1e-6);
+    const yT = T => ym - clamp(T / cap, -1.05, 1.05) * (y1 - y0) / 2;
+
+    const trace = (key, scale, color, width) => {
+      if (history.length < 2) return;
+      const tEnd = history[history.length - 1].t, span = 8;
+      g.strokeStyle = color; g.lineWidth = width || 2; g.beginPath();
+      history.forEach((s, i) => {
+        const x = lerp(x0, x1, 1 - (tEnd - s.t) / span), y = ym - clamp(key(s) / scale, -1.05, 1.05) * (y1 - y0) / 2;
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      });
+      g.stroke();
+    };
+
+    if (mode === 'spring' || mode === 'pid' || mode === 'free' || mode === 'flywheel' || mode === 'drone') {
+      if (mode === 'free') {
+        const sc = Math.max(60, ctl.tripRpm);
+        trace(s => s.rpm, sc, COL.blue, 2);
+        label(g, '+' + sc, 2, y0 + 6); label(g, '−' + sc, 2, y1 - 6); label(g, 'rpm', 2, ym);
+      } else if (mode === 'flywheel') {
+        const sc = Math.max(60, ctl.tripRpm);
+        trace(s => s.wv, sc, COL.blue, 3);
+        trace(s => s.rpm, sc, COL.teal, 1.5);
+        label(g, '+' + sc + ' rpm', 2, y0 + 6); label(g, '−' + sc, 2, y1 - 6);
+        const p2 = ctl.params.flywheel, r = p2.dia / 2000, Jv = 0.5 * p2.mass * r * r;
+        const E = 0.5 * Jv * ctl.st.wv * ctl.st.wv;
+        label(g, `wheel ${Math.round(toRpm(ctl.st.wv))} rpm · ${E.toFixed(2)} J · ${(Jv * 1e4).toFixed(1)}×10⁻⁴ kg·m²`, x1, y0 + 8, COL.blue, 'right');
+        label(g, 'shaft', x1, y1 - 6, COL.teal, 'right');
+      } else {
+        const full = mode === 'spring' ? Math.min(springFullDeg(p.stiff), 720) : mode === 'drone' ? 60 : 90;
+        const sc = Math.max(10, full * 1.2);
+        g.strokeStyle = 'rgba(45,212,191,.5)'; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(x0, ym); g.lineTo(x1, ym); g.stroke(); g.setLineDash([]);
+        if (mode === 'pid') {
+          trace(s => s.pid.p, cap, 'rgba(96,165,250,.8)', 1.5);
+          trace(s => s.pid.i, cap, 'rgba(245,158,11,.9)', 1.5);
+          trace(s => s.pid.d, cap, 'rgba(167,139,250,.9)', 1.5);
+          label(g, 'P', x1 - 60, y0 + 8, COL.blue); label(g, 'I', x1 - 44, y0 + 8, COL.amber); label(g, 'D', x1 - 28, y0 + 8, COL.violet);
+          label(g, 'angle', x1 - 100, y0 + 8, COL.text);
+        }
+        if (mode === 'drone') {
+          const U = HK.C.DRONE_U;
+          trace(s => s.pid.p || 0, U, 'rgba(96,165,250,.8)', 1.5);
+          trace(s => s.pid.i || 0, U, 'rgba(245,158,11,.9)', 1.5);
+          trace(s => s.pid.d || 0, U, 'rgba(167,139,250,.9)', 1.5);
+          trace(s => r2d(s.pid.body || 0), sc, COL.teal, 2.5);
+          label(g, 'P', x1 - 60, y0 + 8, COL.blue); label(g, 'I', x1 - 44, y0 + 8, COL.amber); label(g, 'D', x1 - 28, y0 + 8, COL.violet);
+          label(g, 'drone', x1 - 150, y0 + 8, COL.teal); label(g, 'knob', x1 - 100, y0 + 8, COL.text);
+          const B = HK.droneBody(p);
+          label(g, `tilt ${Math.round(r2d(ctl.st.db || 0))}° · thrust/weight ${B.twr.toFixed(1)} · motor lag ${Math.round(B.tauM * 1000)} ms`, x0 + 4, y1 - 8, COL.dim);
+        }
+        trace(s => s.ang, sc, '#ffffff', 2.5);
+        label(g, '+' + Math.round(sc) + '°', 2, y0 + 6); label(g, '−' + Math.round(sc) + '°', 2, y1 - 6); label(g, '0°', 2, ym, COL.teal);
+      }
+      label(g, '8 s', x0, h - 6); label(g, 'now', x1, h - 6, COL.dim, 'right');
+      return;
+    }
+
+    // Detent landscape: valleys = resting places. Window follows your hand, so you see the
+    // ball (shaft) stick in a valley while the hand pulls ahead, then hop over the hill.
+    if (mode === 'notch' || mode === 'switch' || mode === 'texture') {
+      const rel = r2d(ctl.theta - ctl.zero);
+      const handRel = sim.hand.held ? r2d(sim.hand.target - ctl.zero) : rel;
+      const unit = mode === 'notch' ? p.step : mode === 'switch' ? 360 / p.n : p.grain;
+      const span = mode === 'switch' ? unit * 1.3 : unit * 5;     // half-width, degrees
+      const c0 = handRel;
+      const N = 300, E = new Array(N + 1);
+      const Tat = dg => {
+        const th = d2r(dg);
+        if (mode === 'texture') return 0.5 * (modeTorque(mode, p, th, 1, 0, cap, null).T + modeTorque(mode, p, th, -1, 0, cap, null).T);
+        return modeTorque(mode, p, th, 1e-9, 0, cap, null).T;
+      };
+      let e = 0, dA = d2r(2 * span / N);
+      for (let i = 0; i <= N; i++) { const dg = c0 - span + 2 * span * i / N; if (i) e -= Tat(dg) * dA; E[i] = e; }
+      let lo = Math.min(...E), hi = Math.max(...E); if (hi - lo < 1e-9) hi = lo + 1e-9;
+      const yE = v => y1 - 6 - (v - lo) / (hi - lo) * (y1 - y0 - 22);
+      const xA = dg => lerp(x0, x1, (dg - (c0 - span)) / (2 * span));
+      // filled landscape
+      const fill = g.createLinearGradient(0, y0, 0, y1);
+      fill.addColorStop(0, 'rgba(45,212,191,.28)'); fill.addColorStop(1, 'rgba(45,212,191,.02)');
+      g.beginPath(); g.moveTo(x0, y1);
+      for (let i = 0; i <= N; i++) g.lineTo(lerp(x0, x1, i / N), yE(E[i]));
+      g.lineTo(x1, y1); g.closePath(); g.fillStyle = fill; g.fill();
+      g.strokeStyle = COL.teal; g.lineWidth = 2.5; g.beginPath();
+      for (let i = 0; i <= N; i++) { const x = lerp(x0, x1, i / N), y = yE(E[i]); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.stroke();
+      // hand marker and the "stretch" between hand and shaft
+      const ib = clamp(Math.round((rel - (c0 - span)) / (2 * span) * N), 0, N);
+      const bx = xA(rel), by = yE(E[ib]) - 8, hx = xA(handRel);
+      if (sim.hand.held) {
+        g.strokeStyle = 'rgba(167,139,250,.9)'; g.lineWidth = 2; g.setLineDash([3, 4]);
+        g.beginPath(); g.moveTo(hx, y0 + 4); g.lineTo(hx, y1); g.stroke(); g.setLineDash([]);
+        g.strokeStyle = 'rgba(167,139,250,.7)'; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(bx, by); g.lineTo(hx, by); g.stroke();
+        label(g, '✋ hand', hx + 4, y0 + 10, COL.violet);
+      }
+      if (bx >= x0 - 8 && bx <= x1 + 8) {
+        g.fillStyle = '#fff'; g.shadowColor = COL.teal; g.shadowBlur = 16;
+        g.beginPath(); g.arc(clamp(bx, x0, x1), by, 7, 0, TAU); g.fill(); g.shadowBlur = 0;
+      }
+      label(g, (c0 - span).toFixed(1) + '°', x0, h - 6);
+      label(g, (c0 + span).toFixed(1) + '°', x1, h - 6, COL.dim, 'right');
+      label(g, 'valleys = resting places', (x0 + x1) / 2, h - 6, COL.dim, 'center');
+      return;
+    }
+
+    // Curves: torque against speed or angle
+    const bySpeed = mode === 'drag' || mode === 'nonnewt' || mode === 'setpos' || mode === 'backlash';
+    if (mode === 'menu') label(g, `item ${(ctl.st.menuIdx || 0) + 1} of ${Math.round(p.n)}`, x1, y0 + 8, COL.teal, 'right');
+    if (mode === 'radio') label(g, `station ${ctl.st.station || 0}`, x1, y0 + 8, COL.amber, 'right');
+    if (mode === 'safe') {
+      label(g, `number ${safeNumber()} · ${safeStageText()}`, x1, y0 + 8, ctl.st.safeOpen ? COL.green : COL.teal, 'right');
+    }
+    let xs = [], xNow, xLabel;
+    if (bySpeed) {
+      const R = ctl.tripRpm;
+      for (let i = 0; i <= 200; i++) xs.push(lerp(-R, R, i / 200));
+      xNow = toRpm(ctl.w); xLabel = v => Math.round(v) + ' rpm';
+      g.strokeStyle = COL.teal; g.lineWidth = 2.5; g.beginPath();
+      xs.forEach((v, i) => { const T = modeTorque(mode, p, 0, fromRpm(v), 0, cap, null).T, x = lerp(x0, x1, i / 200), y = yT(T); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.stroke();
+      if (mode === 'nonnewt' && p.shock > 0) {      // with a sharp flick
+        g.strokeStyle = 'rgba(245,158,11,.7)'; g.setLineDash([4, 4]); g.beginPath();
+        xs.forEach((v, i) => { const T = modeTorque(mode, p, 0, fromRpm(v), 600 * Math.sign(v), cap, null).T, x = lerp(x0, x1, i / 200), y = yT(T); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+        g.stroke(); g.setLineDash([]);
+        label(g, 'with a sudden flick', x1, y0 + 8, COL.amber, 'right');
+      }
+      const xn = lerp(x0, x1, (clamp(xNow, -R, R) + R) / (2 * R));
+      dot(g, xn, yT(ctl.effT));
+      label(g, xLabel(-R), x0, h - 6); label(g, '0', (x0 + x1) / 2, h - 6, COL.dim, 'center'); label(g, xLabel(R), x1, h - 6, COL.dim, 'right');
+    } else {
+      const rel = r2d(ctl.theta - ctl.zero);
+      let span;
+      if (mode === 'endstop' || mode === 'magnet') span = p.range + 25;
+      else if (mode === 'switch') span = 360 / p.n * 1.6;
+      else if (mode === 'texture') span = Math.max(10, p.grain * 10);
+      else if (mode === 'menu') span = (Math.round(p.n) - 1) * p.step / 2 + p.step * 1.5;
+      else if (mode === 'radio') span = 360 / p.n * 1.5;
+      else if (mode === 'bungee') span = p.slack + p.stretch * 1.3 + 5;
+      else if (mode === 'safe') span = 3.6 * 4;
+      else span = Math.max(4 * p.step, 6);
+      const c0 = (mode === 'endstop' || mode === 'magnet' || mode === 'bungee') ? 0
+        : mode === 'menu' ? (Math.round(p.n) - 1) * p.step / 2 : rel;
+      const wDir = mode === 'ratchet' ? p.dir : 1;
+      const curve = (wv, color, dash) => {
+        g.strokeStyle = color; g.lineWidth = 2.5; g.setLineDash(dash || []); g.beginPath();
+        for (let i = 0; i <= 300; i++) {
+          const dg = c0 - span + 2 * span * i / 300;
+          const T = modeTorque(mode, p, d2r(dg), wv, 0, cap, null).T;
+          const x = lerp(x0, x1, i / 300), y = yT(T); i ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.stroke(); g.setLineDash([]);
+      };
+      curve(wDir * 2, COL.teal);
+      if (mode === 'ratchet') { curve(-wDir * 2, 'rgba(96,165,250,.8)', [5, 4]); label(g, 'tightening: the nut', x1, y0 + 8, COL.teal, 'right'); label(g, 'backing off: clicks (dashed)', x1, y0 + 22, COL.blue, 'right'); }
+      const xn = lerp(x0, x1, (rel - (c0 - span)) / (2 * span));
+      if (xn >= x0 && xn <= x1) dot(g, xn, yT(ctl.effT));
+      label(g, (c0 - span).toFixed(1) + '°', x0, h - 6); label(g, (c0 + span).toFixed(1) + '°', x1, h - 6, COL.dim, 'right');
+    }
+    label(g, '+cap', 2, y0 + 6); label(g, '−cap', 2, y1 - 6); label(g, '0', 2, ym);
+  }
+  function dot(g, x, y) {
+    g.fillStyle = '#fff'; g.shadowColor = COL.teal; g.shadowBlur = 14;
+    g.beginPath(); g.arc(x, y, 6, 0, TAU); g.fill(); g.shadowBlur = 0;
+  }
+
+  // ---------------- Status ----------------
+  function pill(cls, text, blink) { return `<span class="pill ${cls}${blink ? ' blink' : ''}"><i></i>${text}</span>`; }
+  // Fixed slots: badges light up or dim, they never appear/disappear, so nothing on the page moves.
+  // Flickery flags are held on for 0.7 s.
+  const held = {};
+  function latch(key, on) { const now = performance.now(); if (on) held[key] = now; return now - (held[key] || -1e9) < 700; }
+  const slots = {};
+  function setSlot(key, cls, text, on, blink) {
+    let el = slots[key];
+    if (!el) { el = document.createElement('span'); el.innerHTML = '<i></i><b></b>'; $('status').appendChild(el); slots[key] = el; }
+    const c = `pill slot-${key} ${on ? cls : 'off'}${blink && on ? ' blink' : ''}`;
+    if (el.className !== c) el.className = c;
+    const b = el.querySelector('b'); if (b.textContent !== text) b.textContent = text;
+  }
+  // v0.3.1 (psionic001: the orange alerts vanish before you can read them): every alert stays in the top bar for 20 s
+  let alertText = '', alertAt = -1e9, alertKey = '';
+  function drawStatus() {
+    const st = ctl.state, act = st === 'active';
+    const notice = ctl.time < ctl.noticeUntil ? ctl.notice : '';
+    if (notice && notice + ctl.noticeUntil !== alertKey) { alertKey = notice + ctl.noticeUntil; alertText = notice; alertAt = performance.now(); }
+    const alertAge = (performance.now() - alertAt) / 1000;
+    setSlot('alert', 'amber', alertAge < 20 ? `${alertText} (${Math.round(alertAge)} s ago)` : 'No alerts', alertAge < 20, alertAge < 3);
+    const [dc, dt, db] = act ? ['green', 'ACTIVE', false]
+      : st === 'waiting' ? ['amber', notice ? 'ENABLED · torque cut, turn to resume' : 'ENABLED · turn the knob to start', true]
+      : st === 'stopped' ? ['red', 'STOPPED · ' + ctl.stopReason, true]
+      : ['grey', 'DISABLED · zero torque', false];
+    const lab = bridge.label ? bridge.label() : null;
+    setSlot('sim', lab ? lab[0] : 'teal', lab ? lab[1] : 'SIMULATOR', true);
+    const ov = bridge.statusOverride ? bridge.statusOverride() : null;
+    if (ov) setSlot('drive', ov[0], ov[1], true, ov[2]); else setSlot('drive', dc, dt, true, db);
+    setSlot('cap', ctl.capUnlocked ? 'red' : 'amber', `Cap ${ctl.capEff()} %${ctl.capEff() < ctl.capPct ? ' (held, this mode)' : ''} · ${ctl.capNm().toFixed(2)} N·m${ctl.capUnlocked ? ' · FULL POWER' : ''}`, true);
+    setSlot('loss', 'grey', `Copper ≈ ${ctl.copperW.toFixed(1)} W`, true);
+    setSlot('limit', 'amber', 'Loop-rate limit', latch('limit', ctl.limited && act));
+    setSlot('gov', 'amber', 'Speed-limited', latch('gov', ctl.governed && act));
+    const singing = latch('sing', ctl.sing.on && ctl.singAmp > 0 && act);
+    setSlot('sing', 'violet', ctl.singHz > 0 && singing ? `Singing ${Math.round(ctl.singHz)} Hz` : 'Sing', singing);
+    $('enableBtn').disabled = act || st === 'waiting' || (bridge.enableBlocked ? bridge.enableBlocked() : false);
+    $('limitNote').classList.toggle('lit', latch('limit', false));
+    const bh = bridge.hint ? bridge.hint() : null;
+    $('dialHint').textContent = alertAge < 20 ? 'ALERT: ' + alertText + (bh ? '  ·  ' + bh : '') : bh ? bh : notice && st === 'waiting' ? notice
+      : st === 'disabled' ? 'Drive disabled. Press ENABLE, then turn the knob with the mouse.'
+      : st === 'stopped' ? 'Stopped. Press ENABLE to start again.'
+      : st === 'waiting' ? 'Enabled. No torque until you turn the knob by hand.'
+      : 'Drag the knob with the mouse to turn it. Let go to release it.';
+  }
+
+  // ---------------- Main loop ----------------
+  function frame(now) {
+    if (bridge.active()) bridge.frame(now); else runSim(now);
+    drawDial(); drawTorque(); drawSpeed(); drawCap(); drawFeel(); drawMeter(); drawStatus(); audioUpdate();
+    const sum = `cap ${ctl.capPct} % · trip ${ctl.tripRpm} rpm`;
+    if ($('safetySum').textContent !== sum) $('safetySum').textContent = sum;
+    requestAnimationFrame(frame);
+  }
+  renderModePanel();
+  requestAnimationFrame(frame);
+
+  window.HKL = { ctl, sim, hand, history, bridge, settingsPayload, renderModePanel, flash, doStop, setSafety, selectMode,
+                 getGrip: () => gripObj.grip };   // used by live.js; also handy in the browser console
+})();

@@ -1,0 +1,838 @@
+{
+ "source": "StepperOnline A6-EC series servo drive manual (data code C2312010XXX, version A00), chapter 10: Tables 10-1 (faults), 10-2 (alarms), 10-3 (bus fault codes). Built by tools/build_a6_faults.py.",
+ "byPanel": {
+  "0x010": {
+   "er": "Er01.0",
+   "name": "Mismatch of software versions",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x011": {
+   "er": "Er01.1",
+   "name": "Mismatch of motor parameters",
+   "resettable": false,
+   "bus": "0x7122"
+  },
+  "0x020": {
+   "er": "Er02.0",
+   "name": "Product matching fault. No specified drive",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x021": {
+   "er": "Er02.1",
+   "name": "Product matching fault. No specified motor",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x022": {
+   "er": "Er02.2",
+   "name": "Product matching fault. No specified encoder",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x030": {
+   "er": "Er03.0",
+   "name": "System parameter error",
+   "resettable": false,
+   "bus": "0x6320"
+  },
+  "0x031": {
+   "er": "Er03.1",
+   "name": "Parameter out-of-range",
+   "resettable": false,
+   "bus": "0x6320"
+  },
+  "0x032": {
+   "er": "Er03.2",
+   "name": "Parameter writing error",
+   "resettable": false,
+   "bus": "0x6320"
+  },
+  "0x033": {
+   "er": "Er03.3",
+   "name": "Parameter reading error",
+   "resettable": false,
+   "bus": "0x6320"
+  },
+  "0x050": {
+   "er": "Er05.0",
+   "name": "Current loop timeout",
+   "resettable": false,
+   "bus": "0x7500"
+  },
+  "0x051": {
+   "er": "Er05.1",
+   "name": "Speed loop timeout",
+   "resettable": false,
+   "bus": "0x7500"
+  },
+  "0x052": {
+   "er": "Er05.2",
+   "name": "Position loop timeout",
+   "resettable": false,
+   "bus": "0x7500"
+  },
+  "0x053": {
+   "er": "Er05.3",
+   "name": "Serial port data check failure",
+   "resettable": false,
+   "bus": "0x7500"
+  },
+  "0x060": {
+   "er": "Er06.0",
+   "name": "Protection from out of control",
+   "resettable": false,
+   "bus": "0x8400"
+  },
+  "0x100": {
+   "er": "Er10.0",
+   "name": "P-hardware overcurrent",
+   "resettable": false,
+   "bus": "0x2312"
+  },
+  "0x101": {
+   "er": "Er10.1",
+   "name": "N-hardware overcurrent",
+   "resettable": false,
+   "bus": "0x2312"
+  },
+  "0x102": {
+   "er": "Er10.2",
+   "name": "U phase software overcurrent",
+   "resettable": false,
+   "bus": "0x2312"
+  },
+  "0x103": {
+   "er": "Er10.3",
+   "name": "V phase software overcurrent",
+   "resettable": false,
+   "bus": "0x2312"
+  },
+  "0x104": {
+   "er": "Er10.4",
+   "name": "Output short circuited to ground",
+   "resettable": false,
+   "bus": "0x2330"
+  },
+  "0x105": {
+   "er": "Er10.5",
+   "name": "Current sampling failure",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x106": {
+   "er": "Er10.6",
+   "name": "Incorrect current parameter setting",
+   "resettable": false,
+   "bus": "0x6320"
+  },
+  "0x107": {
+   "er": "Er10.7",
+   "name": "UV current correction failure",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x108": {
+   "er": "Er10.8",
+   "name": "Excessive current zero drift",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x109": {
+   "er": "Er10.9",
+   "name": "Current exception during enabling",
+   "resettable": false,
+   "bus": "0x2312"
+  },
+  "0x110": {
+   "er": "Er11.0",
+   "name": "Excessive motor speed upon servo drive power-on",
+   "resettable": false,
+   "bus": "0xFF00"
+  },
+  "0x111": {
+   "er": "Er11.1",
+   "name": "Drive over-temperature",
+   "resettable": false,
+   "bus": "0x2312"
+  },
+  "0x201": {
+   "er": "Er20.1",
+   "name": "Encoder internal fault",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x202": {
+   "er": "Er20.2",
+   "name": "Encoder reading/writing error",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x203": {
+   "er": "Er20.3",
+   "name": "Encoder data frame loss",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x204": {
+   "er": "Er20.4",
+   "name": "Excessive encoder incremental position",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x205": {
+   "er": "Er20.5",
+   "name": "Abnormal encoder data",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x206": {
+   "er": "Er20.6",
+   "name": "Mismatch of encoder type",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x207": {
+   "er": "Er20.7",
+   "name": "Encoder model not supported",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x208": {
+   "er": "Er20.8",
+   "name": "Encoder battery failure",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x209": {
+   "er": "Er20.9",
+   "name": "Encoder multi-turn error",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x210": {
+   "er": "Er21.0",
+   "name": "Mismatch between encoder pulses per revolution and drive pulses per revolution",
+   "resettable": false,
+   "bus": "0x7305"
+  },
+  "0x310": {
+   "er": "Er31.0",
+   "name": "More than ten PDO mapping objects",
+   "resettable": false,
+   "bus": "0x8220"
+  },
+  "0x320": {
+   "er": "Er32.0",
+   "name": "EtherCAT peripheral error",
+   "resettable": false,
+   "bus": "0x6100"
+  },
+  "0x321": {
+   "er": "Er32.1",
+   "name": "ESI check error in FLASH",
+   "resettable": false,
+   "bus": "0x7600"
+  },
+  "0x322": {
+   "er": "Er32.2",
+   "name": "Failure to read data from EEPROM through bus",
+   "resettable": false,
+   "bus": "0x7600"
+  },
+  "0x323": {
+   "er": "Er32.3",
+   "name": "Failure of update to EEPROM through bus",
+   "resettable": false,
+   "bus": "0x7600"
+  },
+  "0x324": {
+   "er": "Er32.4",
+   "name": "Correctness of checksum in ESC configuration area",
+   "resettable": false,
+   "bus": "0x7600"
+  },
+  "0x325": {
+   "er": "Er32.5",
+   "name": "EtherCAT failed to obtain valid XML information",
+   "resettable": false,
+   "bus": "0x7600"
+  },
+  "0x400": {
+   "er": "Er40.0",
+   "name": "Drive overload",
+   "resettable": true,
+   "bus": "0x3230"
+  },
+  "0x410": {
+   "er": "Er41.0",
+   "name": "Motor overload",
+   "resettable": true,
+   "bus": "0x3230"
+  },
+  "0x411": {
+   "er": "Er41.1",
+   "name": "Motor over-temperature due to locked-rotor",
+   "resettable": true,
+   "bus": "0x7121"
+  },
+  "0x412": {
+   "er": "Er41.2",
+   "name": "Motor over-temperature",
+   "resettable": true,
+   "bus": "0x4210"
+  },
+  "0x421": {
+   "er": "Er42.1",
+   "name": "Discharge tube temperature too high",
+   "resettable": true,
+   "bus": "0x4210"
+  },
+  "0x422": {
+   "er": "Er42.2",
+   "name": "Heatsink temperature too high",
+   "resettable": true,
+   "bus": "0x4210"
+  },
+  "0x430": {
+   "er": "Er43.0",
+   "name": "Overvoltage",
+   "resettable": true,
+   "bus": "0x3210"
+  },
+  "0x431": {
+   "er": "Er43.1",
+   "name": "Undervoltage",
+   "resettable": true,
+   "bus": "0x3220"
+  },
+  "0x450": {
+   "er": "Er45.0",
+   "name": "S-ON enabling failure",
+   "resettable": true,
+   "bus": "0xFF00"
+  },
+  "0x460": {
+   "er": "Er46.0",
+   "name": "Motor overspeed",
+   "resettable": true,
+   "bus": "0x8400"
+  },
+  "0x470": {
+   "er": "Er47.0",
+   "name": "Excessive position deviation",
+   "resettable": true,
+   "bus": "0x8611"
+  },
+  "0x471": {
+   "er": "Er47.1",
+   "name": "Position deviation overflow",
+   "resettable": true,
+   "bus": "0x8611"
+  },
+  "0x501": {
+   "er": "Er50.1",
+   "name": "D/Q current overflow",
+   "resettable": true,
+   "bus": "0x6100"
+  },
+  "0x510": {
+   "er": "Er51.0",
+   "name": "Offline inertia auto-tuning failure",
+   "resettable": true,
+   "bus": "0x6310"
+  },
+  "0x511": {
+   "er": "Er51.1",
+   "name": "Offline inertia parameter error",
+   "resettable": true,
+   "bus": "0x6310"
+  },
+  "0x520": {
+   "er": "Er52.0",
+   "name": "Angle auto-tuning failure",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x530": {
+   "er": "Er53.0",
+   "name": "Motor parameter auto-tuning timeout",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x531": {
+   "er": "Er53.1",
+   "name": "Resistance parameter auto-tuning failure",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x532": {
+   "er": "Er53.2",
+   "name": "Inductance parameter auto-tuning failure",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x533": {
+   "er": "Er53.3",
+   "name": "Back EMF parameter auto-tuning failure",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x540": {
+   "er": "Er54.0",
+   "name": "Current loop auto-tuning failure",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x550": {
+   "er": "Er55.0",
+   "name": "Excessive vibration",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x740": {
+   "er": "Er74.0",
+   "name": "EtherCAT synchronization cycle setting error",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0x741": {
+   "er": "Er74.1",
+   "name": "No sync signal",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0x742": {
+   "er": "Er74.2",
+   "name": "Chip synchronization process uncompleted in OP",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0x800": {
+   "er": "Er80.0",
+   "name": "Control power undervoltage",
+   "resettable": true,
+   "bus": "0x3120"
+  },
+  "0x810": {
+   "er": "Er81.0",
+   "name": "Input phase loss 1",
+   "resettable": true,
+   "bus": "0x3130"
+  },
+  "0x811": {
+   "er": "Er81.1",
+   "name": "Input phase loss 2",
+   "resettable": true,
+   "bus": "0x3130"
+  },
+  "0x812": {
+   "er": "Er81.2",
+   "name": "Output phase loss (reserved)",
+   "resettable": true,
+   "bus": "-"
+  },
+  "0x820": {
+   "er": "Er82.0",
+   "name": "DI function allocation fault",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0x821": {
+   "er": "Er82.1",
+   "name": "DO function allocation fault",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0x840": {
+   "er": "Er84.0",
+   "name": "Electronic gear ratio setting error",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0x841": {
+   "er": "Er84.1",
+   "name": "Software limit setting error",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0x842": {
+   "er": "Er84.2",
+   "name": "Encoder resolution setting error",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0x843": {
+   "er": "Er84.3",
+   "name": "Home position setting error",
+   "resettable": true,
+   "bus": "0xFF00"
+  },
+  "0x871": {
+   "er": "Er87.1",
+   "name": "One-time excessive position reference increment (One-time increment of the target position is over 5 times of the maximum speed)",
+   "resettable": true,
+   "bus": "0xFF00"
+  },
+  "0x872": {
+   "er": "Er87.2",
+   "name": "Continuous excessive position reference increment (Increment of the target position exceeds the maximum speed for 3 consecutive times)",
+   "resettable": true,
+   "bus": "0xFF00"
+  },
+  "0x873": {
+   "er": "Er87.3",
+   "name": "Overflow of 32-bit sign bit of the target position during limiting",
+   "resettable": true,
+   "bus": "0xFF00"
+  },
+  "0x874": {
+   "er": "Er87.4",
+   "name": "Target position exceeding maximum value of mechanical single-turn position in rotating mode",
+   "resettable": true,
+   "bus": "0xFF00"
+  },
+  "0xa01": {
+   "er": "ErA0.1",
+   "name": "Multi-turn overflow fault",
+   "resettable": true,
+   "bus": "0x7305"
+  },
+  "0xc10": {
+   "er": "ErC1.0",
+   "name": "Excessive EtherCAT synchronization period error",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc11": {
+   "er": "ErC1.1",
+   "name": "Synchronization loss",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc12": {
+   "er": "ErC1.2",
+   "name": "Network status switchover error",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc14": {
+   "er": "ErC1.4",
+   "name": "Network cable connection unreliable",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc15": {
+   "er": "ErC1.5",
+   "name": "Data frame loss protection error",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc16": {
+   "er": "ErC1.6",
+   "name": "Data frame forwarding error",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc17": {
+   "er": "ErC1.7",
+   "name": "Data update timeout",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc18": {
+   "er": "ErC1.8",
+   "name": "Watchdog expired",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xc20": {
+   "er": "ErC2.0",
+   "name": "SYNC signal loss",
+   "resettable": true,
+   "bus": "0x8700"
+  },
+  "0xf00": {
+   "er": "ALF0.0",
+   "name": "Emergency stop alarm",
+   "resettable": true,
+   "bus": "0x0F00"
+  },
+  "0xf10": {
+   "er": "ALF1.0",
+   "name": "Re-power-on required for parameter settings to take effect",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0xf11": {
+   "er": "ALF1.1",
+   "name": "Frequent parameter storage alarm",
+   "resettable": true,
+   "bus": "0x5530"
+  },
+  "0xf12": {
+   "er": "ALF1.2",
+   "name": "Torque reached parameter error",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0xf13": {
+   "er": "ALF1.3",
+   "name": "Too frequent writing of EEPROM by host controller SDO",
+   "resettable": true,
+   "bus": "0x7600"
+  },
+  "0xf20": {
+   "er": "ALF2.0",
+   "name": "Forward overtravel alarm",
+   "resettable": true,
+   "bus": "0x5443"
+  },
+  "0xf21": {
+   "er": "ALF2.1",
+   "name": "Reverse overtravel alarm",
+   "resettable": true,
+   "bus": "0x5444"
+  },
+  "0xf40": {
+   "er": "ALF4.0",
+   "name": "Homing timeout",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0xf41": {
+   "er": "ALF4.1",
+   "name": "Homing DI conflict",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0xf42": {
+   "er": "ALF4.2",
+   "name": "Homing mode conflict",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0xf50": {
+   "er": "ALF5.0",
+   "name": "Braking resistor overload",
+   "resettable": true,
+   "bus": "0x3210"
+  },
+  "0xf51": {
+   "er": "ALF5.1",
+   "name": "Too small resistance of external regenerative resistor",
+   "resettable": true,
+   "bus": "0x6320"
+  },
+  "0xf61": {
+   "er": "ALF6.1",
+   "name": "Output phase loss",
+   "resettable": true,
+   "bus": "0x3230"
+  },
+  "0xf80": {
+   "er": "ALF8.0",
+   "name": "Vibration occurred during auto-tuning",
+   "resettable": true,
+   "bus": "0x7122"
+  },
+  "0xf90": {
+   "er": "ALF9.0",
+   "name": "Encoder battery voltage low",
+   "resettable": true,
+   "bus": "0x7305"
+  },
+  "0xfa0": {
+   "er": "ALFA.0",
+   "name": "Drive high temperature warning",
+   "resettable": true,
+   "bus": "0x7305"
+  }
+ },
+ "byBus": {
+  "0x6100": [
+   "Er01.0",
+   "Er02.0",
+   "Er02.1",
+   "Er02.2",
+   "Er10.5",
+   "Er10.7",
+   "Er10.8",
+   "Er32.0",
+   "Er50.1"
+  ],
+  "0x7122": [
+   "Er01.1",
+   "Er52.0",
+   "Er53.0",
+   "Er53.1",
+   "Er53.2",
+   "Er53.3",
+   "Er54.0",
+   "Er55.0",
+   "Er84.2",
+   "ALF8.0"
+  ],
+  "0x6320": [
+   "Er03.0",
+   "Er03.1",
+   "Er03.2",
+   "Er03.3",
+   "Er10.6",
+   "Er74.0",
+   "Er82.0",
+   "Er82.1",
+   "Er84.0",
+   "Er84.1",
+   "ALF1.0",
+   "ALF1.2",
+   "ALF4.0",
+   "ALF4.1",
+   "ALF4.2",
+   "ALF5.1"
+  ],
+  "0x7500": [
+   "Er05.0",
+   "Er05.1",
+   "Er05.2",
+   "Er05.3"
+  ],
+  "0x8400": [
+   "Er06.0",
+   "Er46.0"
+  ],
+  "0x2312": [
+   "Er10.0",
+   "Er10.1",
+   "Er10.2",
+   "Er10.3",
+   "Er10.9",
+   "Er11.1"
+  ],
+  "0x2330": [
+   "Er10.4"
+  ],
+  "0xFF00": [
+   "Er11.0",
+   "Er45.0",
+   "Er84.3",
+   "Er87.1",
+   "Er87.2",
+   "Er87.3",
+   "Er87.4"
+  ],
+  "0x7305": [
+   "Er20.1",
+   "Er20.2",
+   "Er20.3",
+   "Er20.4",
+   "Er20.5",
+   "Er20.6",
+   "Er20.7",
+   "Er20.8",
+   "Er20.9",
+   "Er21.0",
+   "ErA0.1",
+   "ALF9.0",
+   "ALFA.0"
+  ],
+  "0x8220": [
+   "Er31.0"
+  ],
+  "0x7600": [
+   "Er32.1",
+   "Er32.2",
+   "Er32.3",
+   "Er32.4",
+   "Er32.5",
+   "ALF1.3"
+  ],
+  "0x3230": [
+   "Er40.0",
+   "Er41.0",
+   "ALF6.1"
+  ],
+  "0x7121": [
+   "Er41.1"
+  ],
+  "0x4210": [
+   "Er41.2",
+   "Er42.1",
+   "Er42.2"
+  ],
+  "0x3210": [
+   "Er43.0",
+   "ALF5.0"
+  ],
+  "0x3220": [
+   "Er43.1"
+  ],
+  "0x8611": [
+   "Er47.0",
+   "Er47.1"
+  ],
+  "0x6310": [
+   "Er51.0",
+   "Er51.1"
+  ],
+  "0x8700": [
+   "Er74.1",
+   "Er74.2",
+   "ErC1.0",
+   "ErC1.1",
+   "ErC1.2",
+   "ErC1.4",
+   "ErC1.5",
+   "ErC1.6",
+   "ErC1.7",
+   "ErC1.8",
+   "ErC2.0"
+  ],
+  "0x3120": [
+   "Er80.0"
+  ],
+  "0x3130": [
+   "Er81.0",
+   "Er81.1"
+  ],
+  "0x0F00": [
+   "ALF0.0"
+  ],
+  "0x5530": [
+   "ALF1.1"
+  ],
+  "0x5443": [
+   "ALF2.0"
+  ],
+  "0x5444": [
+   "ALF2.1"
+  ]
+ },
+ "busNames": {
+  "0x0000": "No fault",
+  "0x2312": "Continuous current fault",
+  "0x2330": "Short circuit to ground",
+  "0x3120": "Control power overvoltage",
+  "0x3130": "Phase loss",
+  "0x3210": "Main circuit overvoltage",
+  "0x3220": "Main circuit undervoltage",
+  "0x3230": "Overload",
+  "0x4210": "Over-temperature",
+  "0x5443": "Forward overtravel",
+  "0x5444": "Reverse overtravel",
+  "0x5530": "Storage fault",
+  "0x6320": "Parameter error",
+  "0x7121": "Motor locked-rotor",
+  "0x7122": "Motor mismatch",
+  "0x7305": "Encoder error",
+  "0x7500": "Communication fault",
+  "0x7600": "Data storage",
+  "0x8400": "Speed control",
+  "0x8611": "Following fault",
+  "0x8220": "Length error",
+  "0x8700": "Synchronization controller",
+  "0x8900": "Process data monitoring",
+  "0x0fff": "Factory fault"
+ }
+}
