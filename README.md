@@ -82,7 +82,7 @@ The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem
 
 | Stage | What is sent to the drive | Can the motor make torque? |
 |---|---|---|
-| **1 Look** | Reads only: position, status, a few settings. | No. |
+| **1 Look** | Reads only: position, status, a few settings. Then the **direction check**: turn the knob clockwise, then anticlockwise. | No. |
 | **2 Listen** | The 1 kHz link in SAFE-OP. The app runs its maths in "shadow": turn the knob and the gauges show what it would send. | No. The drive ignores outputs in SAFE-OP. |
 | **3 Feel** | OP: torque and torque limits every 1 ms. | Only after ENABLE **and** a hand turning the knob 1°. |
 
@@ -97,6 +97,8 @@ The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem
 - **STOP button or Space bar:** zero torque, power stage off.
 - **Exactly one EtherCAT device** on the cable (exactly two for the Two knob demo), or nothing starts. It can
   never drive a whole machine.
+- **Direction check** once a day, and whenever the drives change: the app works out which way each drive
+  counts and asks you to confirm the needle followed the knob. Stage 2 waits until it has passed.
 - **Keep the app in front:** if its tab is hidden or the screen stops updating for 0.5 s, the drive stops.
 - **Lost frames, PC stalls, encoder jumps, drive faults:** all stop the drive.
 - **One drive setting changes while it runs:** C06.20 runaway protection is switched off, because a hand turning
@@ -123,6 +125,7 @@ From the `live` folder:
 | `python tools/mock_ecat_test.py` | The real EtherCAT code against a mock: setup order, stage 1 writes nothing, settings recorded and put back, refuses more than one device. |
 | `python tools/parity_test.py` | The Python and JavaScript maths give the same torque every millisecond in 44 scenarios. Needs Node.js (`node` on the PATH, or set `HK_NODE`). |
 | `python tools/delay_study.py` | Every effect with the measured 4 ms link delay: does anything buzz? |
+| `python tools/dircheck_test.py` | The direction check: refuses stage 2 until it passes, finds a backwards drive, two knobs, once a day. |
 | `python tools/fake_pair_e2e.py`, `python tools/mock_pair_test.py`, `python tools/pair_parity.py`, `node tools/pair_study.cjs` | The Two knob demo: two fake drives, two mock drives, Python vs JavaScript, and the coupling physics. |
 | Other `*_study.py` / `*_test.py` | Focused checks: strokes, light touch, easing off, flywheel, drone, safe dial, mode change while spinning. |
 

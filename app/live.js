@@ -238,6 +238,13 @@
     if (Date.now() - auto.t0 > 20000) return autoStop('Quick start timed out. Carry on with the stage buttons below.');
     if (stage === 'look') {
       if (!auto.lookAt) auto.lookAt = Date.now();
+      const dcs = st.dirCheck || {};
+      if (!dcs.ok) {                       // v0.4.0: wait (no time-out) while the user does the direction check
+        auto.t0 = Date.now();
+        if (!dcs.running && !auto.sent.dc) { auto.sent.dc = 1; post({ cmd: 'dirCheck', action: 'start' }); }
+        autoMsg('Waiting: direction check (see Drive link panel). Start carries on after it.');
+        return;
+      }
       if (!auto.sent.listen && Date.now() - auto.lookAt > 500) { auto.sent.listen = 1; autoMsg('Starting: 1 kHz link…'); post(listenMsg()); }
     } else if (stage === 'listen' && st.stage === 'listen') {
       if (!u.verified) { auto.t0 = Date.now(); autoMsg('Waiting: counts per turn not measured on this connection. Run the one-turn check below; Start carries on after it.'); return; }
@@ -313,6 +320,7 @@
              ${row('Position', 'lkPos')}${row('C06.20 runaway protection', 'lkRun')}${row('C13.05 sync mode', 'lkSync')}
              ${row('Max torque 6072h', 'lk6072')}${row('Gear ratio 6091h', 'lkGear')}${row('C01.03 torque filter', 'lkTfNow')}</div>
            ${unitsBlock()}${st && st.twoKnob ? knobBBlock() : ''}
+           ${dcHTML('lk')}
            <div class="lk-row" id="lkPendRow" hidden>${btn('lkRestore', 'Put back drive settings', 'btn-feel')}</div>
            ${runBox()}${spdBox()}${tfBox()}
            <div class="lk-row">${btn('lkListen', 'Next: stage 2 (1 kHz link)', 'btn-set')}${btn('lkDisc', 'Disconnect')}</div>`;
@@ -368,7 +376,10 @@
     const gb = $('lkGuided');
     if (gb) gb.onchange = () => { localStorage.setItem(GUIDED_KEY, gb.checked ? '1' : '0'); render(rendered); };
     on('lkWizard', () => wzOpen(false));
-    on('lkListen', () => post(listenMsg()));
+    on('lkListen', () => {
+      if (st && st.dirCheck && !st.dirCheck.ok) { H.flash('Do the direction check first'); return; }
+      post(listenMsg());
+    });
     document.querySelectorAll('.lkTf').forEach(b => b.onchange = () => {
       tfHz = +b.value || 0;
       document.querySelectorAll('.lkTf').forEach(x => x.value = String(tfHz));
@@ -389,10 +400,7 @@
     on('lkBack', () => post({ cmd: 'back' }));
     on('lkReset', () => post({ cmd: 'faultReset' }));
     on('lkMeasure', () => post({ cmd: 'measureStart' }));
-    on('lkDirN', () => post({ cmd: 'reverse', on: false }));
-    on('lkDirR', () => post({ cmd: 'reverse', on: true }));
-    on('lkBDirN', () => post({ cmd: 'reverse', on: false, knob: 1 }));
-    on('lkBDirR', () => post({ cmd: 'reverse', on: true, knob: 1 }));
+    dcWire('lk');
     on('lkMeasureDone', () => post({ cmd: 'measureEnd', turns: +$('lkTurns').value || 1 }));
     on('lkFeel', () => {
       const all = [...document.querySelectorAll('.lkCk')].every(x => x.checked);
@@ -414,11 +422,44 @@
       <div class="kv"><span><b>Knob B</b> (drive 2)</span><b id="lkBName">–</b></div>
       ${row('Knob B state', 'lkBDs')}${row('Knob B fault', 'lkBFault')}${row('Knob B position', 'lkBPos')}
       ${row('Knob B C06.20', 'lkBRun')}
-      <div class="kv dir-row"><span>Knob B direction</span>
-        <span class="seg dir-seg"><button id="lkBDirN">Normal</button><button id="lkBDirR">Reversed</button></span></div>
-      <div class="hint-s">Turn knob B clockwise. If its needle goes anticlockwise, choose Reversed. Knob A is drive 1, the
-        first drive on the cable from the PC.</div>
+      <div class="hint-s">Knob A is drive 1, the first drive on the cable from the PC.</div>
     </div>`;
+  }
+
+  // v0.4.0 DIRECTION CHECK (psionic001, 2 Dec). The worker sets Normal/Reversed from the encoder while the user
+  // turns each knob clockwise then anticlockwise, and refuses stage 2 until it has passed today for these drives.
+  function dcHTML(p) {
+    return `<div class="units dircheck">
+      <div class="kv"><span>Direction check</span><b id="${p}DcState">–</b></div>
+      <div class="dc-step" id="${p}DcStep"></div>
+      <div class="dc-bar"><span id="${p}DcBar"></span></div>
+      <div class="lk-row">${btn(p + 'DcStart', 'Check direction', 'btn-set')}${btn(p + 'DcYes', 'Yes, both ways', 'btn-set')}${btn(p + 'DcNo', 'No')}</div>
+    </div>`;
+  }
+  function dcWire(p) {
+    const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
+    on(p + 'DcStart', () => post({ cmd: 'dirCheck', action: 'start' }));
+    on(p + 'DcYes', () => post({ cmd: 'dirCheck', action: 'yes' }));
+    on(p + 'DcNo', () => post({ cmd: 'dirCheck', action: 'no' }));
+  }
+  function dcUpdate(p) {
+    if (!$(p + 'DcState') || !st) return;
+    const d = st.dirCheck || {}, two = d.n === 2;
+    const nm = k => two ? (k ? 'knob B' : 'knob A') : 'the knob';
+    const dirs = (d.reversed || []).slice(0, d.n || 1).map((r, k) => (two ? (k ? 'B ' : 'A ') : '') + (r ? 'Reversed' : 'Normal')).join(', ');
+    set(p + 'DcState', d.running ? 'running…' : d.ok ? '✓ checked today (' + dirs + ')' : 'needed before stage 2', d.ok ? 'ok' : 'warn');
+    let step = '';
+    if (d.running && d.phase === 'cw') step = `Look at the knob face and turn <b>${nm(d.knob)}</b> <b>clockwise</b> about a quarter turn.`;
+    else if (d.running && d.phase === 'ccw') step = `Now turn <b>${nm(d.knob)}</b> <b>anticlockwise</b> about a quarter turn and watch its needle.`;
+    else if (d.running && d.phase === 'confirm') step = `Did ${two ? 'each needle' : 'the needle'} on screen go the same way as ${two ? 'its knob' : 'the knob'}, both ways?`;
+    else if (!d.ok) step = `Needed once a day and whenever the drives change. You'll turn ${two ? 'each knob' : 'the knob'} clockwise, then anticlockwise. No torque.`;
+    if (d.hint) step += `<div class="dc-hint">${d.hint}</div>`;
+    const e = $(p + 'DcStep'); if (e && e.innerHTML !== step) e.innerHTML = step;
+    const bar = $(p + 'DcBar'); if (bar) bar.style.width = (d.running && d.phase !== 'confirm' ? Math.round((d.progress || 0) * 100) : 0) + '%';
+    const show = (id, v) => { const b = $(p + id); if (b) b.hidden = !v; };
+    show('DcStart', !d.running || d.phase !== 'confirm');
+    if ($(p + 'DcStart')) $(p + 'DcStart').textContent = d.running ? 'Start again' : d.ok ? 'Check again' : 'Check direction';
+    show('DcYes', d.running && d.phase === 'confirm'); show('DcNo', d.running && d.phase === 'confirm');
   }
 
   function recBlock() {
@@ -436,9 +477,6 @@
         ${btn('lkMeasureDone', 'Done')}
       </div>
       <div class="hint-s">Mark the knob, press Start, turn it exactly that many whole turns, press Done.</div>
-      <div class="kv dir-row"><span>Direction</span>
-        <span class="seg dir-seg"><button id="lkDirN">Normal</button><button id="lkDirR">Reversed</button></span></div>
-      <div class="hint-s">Turn the knob clockwise. If the needle goes anticlockwise, choose Reversed.</div>
     </div>`;
   }
 
@@ -484,8 +522,6 @@
       set('lkBPos', b.counts == null ? '–' : `${b.counts} counts · ${(r2d(b.theta - b.zero)).toFixed(1)}°`);
       const rb = bi['C06.20 runaway protection'];
       set('lkBRun', rb == null ? 'unread' : rb ? 'ON (may trip Er06.0)' : 'off', rb ? 'warn' : '');
-      const ub = st.units || {};
-      if ($('lkBDirN')) { $('lkBDirN').className = ub.reversed2 ? '' : 'on'; $('lkBDirR').className = ub.reversed2 ? 'on' : ''; }
     }
     set('lkPos', st.counts == null ? '–' : `${st.counts} counts · ${(r2d(st.theta - st.zero)).toFixed(1)}°`);
     const run = i['C06.20 runaway protection'];
@@ -497,7 +533,8 @@
     const u = st.units || {};
     set('lkUnits', `${u.counts_per_rev} ${u.verified ? '✓ measured' : '(not yet measured)'}`, u.verified ? 'ok' : 'warn');
     if ($('lkMeasure')) $('lkMeasure').disabled = st.measuring;
-    if ($('lkDirN')) { $('lkDirN').className = u.reversed ? '' : 'on'; $('lkDirR').className = u.reversed ? 'on' : ''; }
+    dcUpdate('lk');
+    if ($('lkListen')) $('lkListen').classList.toggle('wz-locked', !!(st.dirCheck && !st.dirCheck.ok));
     if ($('lkMeasureDone')) $('lkMeasureDone').disabled = !st.measuring;
     const g = L.gaps || {};
     set('lkJit', g.n ? `max ${(g.max_us / 1000).toFixed(2)} ms · late ${g.over1_5ms}` : '–', g.max_us > 3000 ? 'warn' : '');
@@ -564,14 +601,12 @@
       ready: () => !(st && st.stage === 'look') ? 'Connect first.' :
         (st.pending && st.pending.length) ? 'Put back the drive settings an earlier session left changed.' : true },
     { t: 'Direction', body: () => `
-        <p>Look at the knob face. Turn the knob <b>clockwise</b> about a quarter turn and watch the dial.</p>
-        <div class="wz-live" id="wzLive"></div>
-        <p>If the dial went the <b>other way</b>, choose Reversed and try again.</p>
-        <div class="kv dir-row"><span>Direction</span>
-          <span class="seg dir-seg"><button id="wzDirN">Normal</button><button id="wzDirR">Reversed</button></span></div>
-        <div class="lk-row">${btn('wzDirOk', 'Clockwise reads clockwise ✓', 'btn-set')}</div>`,
+        <p>The app works out which way the drive counts. Press <b>Check direction</b>, then follow the prompts:
+           turn the knob clockwise, then anticlockwise, and say whether the needle on screen followed.</p>
+        ${dcHTML('wz')}
+        <div class="wz-live" id="wzLive"></div>`,
       live: () => st && st.counts != null ? `Dial: <b>${r2d(st.theta - st.zero).toFixed(1)}°</b> from where you connected.` : '–',
-      ready: () => wz.dir || 'Confirm the direction.' },
+      ready: () => (st && st.dirCheck && st.dirCheck.ok) || 'Do the direction check.' },
     { t: 'Counts per turn', body: () => `
         <p>Put a pen mark on the knob. Press Start, turn exactly the number of whole turns shown, line the mark
            up again, then press Done. This proves the angle scale.</p>
@@ -648,9 +683,7 @@
     });
     on('wzFake', () => { wz.fake = true; post({ cmd: 'connect', fake: true }); });
     on('wzRestore', () => post({ cmd: 'restoreSettings' }));
-    on('wzDirN', () => post({ cmd: 'reverse', on: false }));
-    on('wzDirR', () => post({ cmd: 'reverse', on: true }));
-    on('wzDirOk', () => { wz.dir = true; H.flash('Direction confirmed'); });
+    dcWire('wz');
     on('wzMeas', () => post({ cmd: 'measureStart' }));
     on('wzMeasDone', () => post({ cmd: 'measureEnd', turns: +$('wzTurns').value || 1 }));
     on('wzListen', () => post({ cmd: 'listen' }));
@@ -672,7 +705,7 @@
     const r = S.ready();
     const why = $('wzWhy'); if (why) why.textContent = r === true ? '' : r;
     const nx = $('wzNext'); if (nx) nx.classList.toggle('wz-locked', r !== true);
-    if ($('wzDirN') && st && st.units) { $('wzDirN').className = st.units.reversed ? '' : 'on'; $('wzDirR').className = st.units.reversed ? 'on' : ''; }
+    dcUpdate('wz');
     const pend = $('wzPend'); if (pend) pend.hidden = !(st && st.pending && st.pending.length);
     // if the session drops back to "not connected" mid-wizard, go back to the Connect step
     if (wz.i >= 2 && wz.i < WZ_STEPS.length - 1 && (!st || st.stage === 'off')) { wz.i = 1; wzRender(); }

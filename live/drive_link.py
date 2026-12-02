@@ -112,6 +112,7 @@ INFO_OBJECTS = [
     (0x60E0, 0, '<H', 'Torque limit + 60E0'),
     (0x60E1, 0, '<H', 'Torque limit - 60E1'),
     (0x607E, 0, '<B', 'Polarity 607E'),
+    (0x2000, 0x02, '<H', 'C00.01 forward direction'),    # v0.4.0: direction check fingerprint (factory 0)
     (0x6091, 1, '<I', 'Gear ratio 6091:1 (motor)'),
     (0x6091, 2, '<I', 'Gear ratio 6091:2 (shaft)'),
     (0x2006, 0x21, '<H', 'C06.20 runaway protection'),
@@ -512,7 +513,7 @@ class FakeBus:
                 'Panel fault code (203F)': self.panel_code, 'Mode in use (6061)': 0,
                 'Position (6064)': self.motor.counts(), 'Max torque 6072 (0.1 % rated)': self.max_torque,
                 'Max speed 607F': 104857600, 'Torque limit + 60E0': 3000, 'Torque limit - 60E1': 3000,
-                'Polarity 607E': 0, 'Gear ratio 6091:1 (motor)': 1, 'Gear ratio 6091:2 (shaft)': 1,
+                'Polarity 607E': 0, 'C00.01 forward direction': 0, 'Gear ratio 6091:1 (motor)': 1, 'Gear ratio 6091:2 (shaft)': 1,
                 'C06.20 runaway protection': 1, 'C13.05 sync mode': 2,
                 'C01.0B 2nd torque filter (Hz)': 200, 'Sync type 1C32:1': 2,
                 'C00.06 load inertia ratio (%)': 100, 'C01.01 speed loop gain (0.1 Hz)': 250,

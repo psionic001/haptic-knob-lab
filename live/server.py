@@ -27,7 +27,8 @@ import drive_link  # noqa: E402
 
 ALLOWED = {'settings', 'mode', 'zero', 'resetI', 'newNut', 'stop', 'enable', 'hand', 'connect', 'listen', 'feel',
            'back', 'disconnect', 'faultReset', 'measureStart', 'measureEnd', 'test', 'reverse',
-           'record', 'restoreSettings', 'lock'}   # v0.3.3: 'lock' was missing, so Safe Dial never re-locked on the drive
+           'record', 'restoreSettings', 'lock',
+           'dirCheck'}   # v0.3.3: 'lock' was missing, so Safe Dial never re-locked on the drive
 
 
 class State:

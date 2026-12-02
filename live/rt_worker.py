@@ -41,6 +41,7 @@ import drive_link as dl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UNITS_FILE = os.path.join(HERE, 'drive_units.json')
+DIR_TURN_DEG = 30.0      # v0.4.0 direction check: each turn must go at least this far (degrees)
 LOG_DIR = os.path.join(HERE, 'logs')
 REC_DIR = os.path.join(HERE, 'recordings')
 REC_KEEP_S = 30
@@ -166,6 +167,7 @@ class Worker:
         self.out2 = dl.pack_out(cw=0, max_vel=1)
         self.info2 = {}
         self.hands = None
+        self.dc = None               # v0.4.0 direction check in progress (None = not running)
         self.q = cmd_q
         self.tel = TelemetryBuffer(shm_name)
         self.hb = hb
@@ -366,6 +368,128 @@ class Worker:
             with open(UNITS_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.units, f, indent=1)
 
+    # -- v0.4.0 direction check (psionic001, 2 Dec: "a check to turn CW or CCW ... for all users") ----------
+    # Factory setting = Normal: a clockwise turn (looking at the knob) reads clockwise. The check sets Normal or
+    # Reversed from the encoder itself, then the user confirms each needle followed both ways. Stage 2 is refused
+    # until it has passed TODAY for the SAME drives (the A6 reports serial 0, so "same" = count + 607E polarity +
+    # C00.01 forward direction + model codes). A stale saved direction (18 Nov) caused the 2 Dec counter-rotation.
+    def dir_fingerprint(self):
+        infos = [self.info] + ([self.info2] if self.pairs else [])
+        return [[i.get('Polarity 607E'), i.get('C00.01 forward direction'), i.get('U42.10 drive model code'),
+                 i.get('U42.11 motor model code')] for i in infos]
+
+    def dir_ok(self):
+        if self.opts.get('skip_dircheck'):
+            return True
+        d = self.units.get('dir_checked') or {}
+        return (d.get('date') == datetime.date.today().isoformat() and d.get('n') == (2 if self.pairs else 1)
+                and d.get('fp') == self.dir_fingerprint())
+
+    def dir_raw(self, k):
+        return self.counts if k == 0 else self.dv[1].counts
+
+    def dir_key(self, k):
+        return 'reversed2' if k else 'reversed'
+
+    def dir_knob(self, k):
+        return ('knob B (drive 2)' if k else 'knob A (drive 1, nearest the PC)') if self.pairs else 'the knob'
+
+    def dir_reframe(self, k):
+        c = self.ctl2 if k else self.ctl
+        c.prevTheta = None                 # new angle frame: the needle starts again from here
+
+    def cmd_dir_check(self, action):
+        if action == 'start':
+            if self.stage != 'look':
+                self.event('The direction check runs in stage 1 (Look). Disconnect and Start again.', 'warn')
+                return
+            n = 2 if self.pairs else 1
+            if any(self.dir_raw(k) is None for k in range(n)):
+                self.event('No position reading yet.', 'warn')
+                return
+            self.dc = {'k': 0, 'phase': 'cw', 'n': n, 'base': [self.dir_raw(k) for k in range(n)],
+                       'orig': {self.dir_key(k): bool(self.units.get(self.dir_key(k))) for k in range(n)},
+                       'hint': '', 'found': {}}
+            self.event('Direction check: turn %s CLOCKWISE about a quarter turn (look at the knob face).'
+                       % self.dir_knob(0))
+        elif action == 'yes' and self.dc and self.dc['phase'] == 'confirm':
+            self.units['dir_checked'] = {'date': datetime.date.today().isoformat(), 'n': self.dc['n'],
+                                         'fp': self.dir_fingerprint()}
+            self.save_units()
+            names = ', '.join('%s %s' % ('B' if k else 'A', 'Reversed' if self.units.get(self.dir_key(k)) else 'Normal')
+                              for k in range(self.dc['n']))
+            self.event('Direction check passed (%s). Saved for today.' % names)
+            self.dc = None
+        elif action in ('no', 'cancel') and self.dc:
+            for key, v in self.dc['orig'].items():
+                self.units[key] = v
+            for k in range(self.dc['n']):
+                self.dir_reframe(k)
+            self.dc = None
+            self.event('Direction check cancelled: nothing saved.' if action == 'cancel' else
+                       'Direction check: the needle did not follow, nothing saved. Press "Check direction" and try '
+                       'again, turning slowly. If it still fails, note what the needle does and stop.', 'warn')
+
+    def dir_step(self):
+        dc = self.dc
+        if not dc or dc['phase'] == 'confirm':
+            return
+        k, cpr = dc['k'], self.units['counts_per_rev']
+        raw = [self.dir_raw(j) for j in range(dc['n'])]
+        if any(r is None for r in raw):
+            return
+        deg = [(raw[j] - dc['base'][j]) * 360.0 / cpr for j in range(dc['n'])]
+        other = 1 - k if dc['n'] == 2 else None
+        if other is not None and abs(deg[other]) >= DIR_TURN_DEG:
+            dc['hint'] = 'That was %s. Turn %s.' % (self.dir_knob(other), self.dir_knob(k))
+            dc['base'][other] = raw[other]
+            return
+        if dc['phase'] == 'cw':
+            if abs(deg[k]) >= DIR_TURN_DEG:
+                rev = deg[k] < 0                   # the drive counted the clockwise turn as negative
+                self.units[self.dir_key(k)] = rev
+                dc['found'][k] = rev
+                self.dir_reframe(k)
+                dc['phase'], dc['base'][k], dc['hint'], dc['cwrun'] = 'ccw', raw[k], '', 0.0
+                if rev:
+                    inf = self.info2 if k else self.info
+                    self.event('%s reads BACKWARDS on the factory setting, so the app uses Reversed for it. Unusual for '
+                               'this kit: check the drive\'s C00.01 forward direction (reads %s) and 607E polarity '
+                               '(reads %s).' % (self.dir_knob(k).capitalize(), inf.get('C00.01 forward direction'),
+                                                inf.get('Polarity 607E')), 'warn')
+                self.event('Now turn %s ANTICLOCKWISE about a quarter turn and watch its needle.' % self.dir_knob(k))
+        elif dc['phase'] == 'ccw':
+            app = self.sgn(k) * deg[k]
+            if app > 0:                            # measure anticlockwise from the furthest clockwise point
+                dc['base'][k] = raw[k]
+                dc['cwrun'] = dc.get('cwrun', 0.0) + app
+                if dc['cwrun'] >= DIR_TURN_DEG:
+                    dc['hint'] = 'That was clockwise again. Turn %s the other way (anticlockwise).' % self.dir_knob(k)
+                return
+            if app <= -DIR_TURN_DEG:
+                if k + 1 < dc['n']:
+                    dc['k'], dc['phase'], dc['hint'] = k + 1, 'cw', ''
+                    dc['base'] = list(raw)
+                    self.event('Direction check: now turn %s CLOCKWISE about a quarter turn.' % self.dir_knob(k + 1))
+                else:
+                    dc['phase'], dc['hint'] = 'confirm', ''
+                    self.event('Direction check: did each needle on screen follow its knob both ways? Press Yes or No.')
+
+    def dir_status(self):
+        dc = self.dc
+        st = {'ok': self.dir_ok(), 'n': 2 if self.pairs else 1, 'checked': self.units.get('dir_checked'),
+              'reversed': [bool(self.units.get('reversed')), bool(self.units.get('reversed2'))]}
+        if dc:
+            k = dc['k']
+            raw = self.dir_raw(k)
+            prog = 0.0
+            if raw is not None and dc['phase'] in ('cw', 'ccw'):
+                d = (raw - dc['base'][k]) * 360.0 / self.units['counts_per_rev']
+                prog = abs(d) if dc['phase'] == 'cw' else max(0.0, -self.sgn(k) * d)
+            st.update({'running': True, 'knob': k, 'phase': dc['phase'], 'hint': dc['hint'],
+                       'progress': min(1.0, prog / DIR_TURN_DEG), 'found': {str(j): v for j, v in dc['found'].items()}})
+        return st
+
     def cmd_reverse(self, on, k=0):
         if self.ctl.state in ('waiting', 'active') or self.drive_target == 'on':
             self.event('Press STOP before changing the direction.', 'warn')
@@ -373,6 +497,7 @@ class Worker:
         if k and not self.pairs:
             return
         self.units['reversed2' if k else 'reversed'] = bool(on)
+        self.units.pop('dir_checked', None)       # v0.4.0: a manual change must be checked again
         self.save_units()
         self.ctl.stop()
         self.ctl.prevTheta = None          # new angle frame: zero is taken again
@@ -470,6 +595,8 @@ class Worker:
             self.cmd_test(m)
         elif c == 'reverse':
             self.cmd_reverse(bool(m.get('on')), 1 if m.get('knob') == 1 else 0)
+        elif c == 'dirCheck':
+            self.cmd_dir_check(str(m.get('action', '')))
         elif c == 'record':
             if self.stage in ('listen', 'feel', 'feel-wait', 'back-wait'):
                 secs = hk.clamp(float(m.get('seconds', 5)), 1, REC_KEEP_S)
@@ -588,6 +715,7 @@ class Worker:
             ident = self.bus.open()
             self.info = self.bus.read_info()
             self.info2 = self.bus.read_info(1) if pair else {}
+            self.dc = None
             self.stage = 'look'
             self.compute_vel_limit()
             self.event('Stage 1 (look): connected to %s "%s". Reading only.' % (self.bus.kind, ident.get('name')))
@@ -616,6 +744,10 @@ class Worker:
 
     def cmd_listen(self, m=None):
         if self.stage != 'look':
+            return
+        if not self.dir_ok():
+            self.event('Direction check first: press "Check direction" and turn each knob clockwise, then '
+                       'anticlockwise. It is needed once a day, and again if the drives change.', 'warn')
             return
         leave = bool((m or {}).get('leaveRunaway'))
         if leave and any(x.get('name', '').startswith('C06.20') for x in (self.pending or [])):
@@ -874,6 +1006,7 @@ class Worker:
         self.torque_filter_hz = None
         self.counts = None
         self.info2 = {}
+        self.dc = None
         self.units = load_units()
         if self.ctl.C.COUNTS_PER_REV != self.units['counts_per_rev']:
             self.rebuild_controller(self.units['counts_per_rev'])
@@ -924,6 +1057,7 @@ class Worker:
                 if c2.prevTheta is None:
                     c2.zero = c2.prevTheta = th2
             d2.sw, d2.fault = sw2, fault2
+        self.dir_step()
 
     # -- stages 2 and 3: the 1 kHz cycle ---------------------------------------------------------------
     def wait_next(self):
@@ -1290,6 +1424,7 @@ class Worker:
             'torqueFilterHz': self.torque_filter_hz, 'speedTargetRpm': hk.to_rpm(ctl.vt),
             'speedDamping': ctl.spdD,
             'twoKnob': self.pairs,
+            'dirCheck': self.dir_status(),
         })
         if self.pairs:
             c2, d2 = self.ctl2, self.dv[1]

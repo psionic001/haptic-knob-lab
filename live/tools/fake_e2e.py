@@ -30,7 +30,8 @@ class Rig:
         self.tel = rt_worker.TelemetryBuffer(create=True)
         self.hb = mp.Value('d', 0.0, lock=False)
         self.hb_on = True
-        self.p = mp.Process(target=rt_worker.main, args=(self.q, self.tel.name, self.hb, opts or {}), daemon=True)
+        opts = dict({'skip_dircheck': True}, **(opts or {}))   # v0.4.0: tools/dircheck_test.py tests the check itself
+        self.p = mp.Process(target=rt_worker.main, args=(self.q, self.tel.name, self.hb, opts), daemon=True)
         self.p.start()
         self.run = True
         self.max_torque = 0.0
