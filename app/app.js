@@ -113,16 +113,52 @@ function setFold(btn, open) {
     host.appendChild(wrap);
   }
 
-  // Mode list
+  // Mode list (3 Dec, psionic001: "Left menu should have One knob demo and 2 knob demo. Click 1 knob and it will
+  // expand. Click 2 knob and it will collapse 1 knob and expand 2 knob"). The two-knob demos are menu items here,
+  // not tabs on the right panel.
   const modeList = $('modeList');
-  MODES.forEach((m, i) => {
+  const PAIR_ITEMS = [
+    { kind: 0, name: 'Linked shaft', sub: 'Turn one, the other follows' },
+    { kind: 1, name: 'Two-key launch', sub: 'Both keys at once' },
+    { kind: 2, name: 'Tug of war', sub: 'Pull against a friend' },
+    { kind: 3, name: 'Remote surgery', sub: 'Feel what the robot touches' },
+    { kind: 4, name: 'Two-person safe', sub: 'Two dials, one lock' }];
+  const pairItemName = k => (PAIR_ITEMS.find(x => x.kind === k) || PAIR_ITEMS[0]).name;
+  const groups = {};
+  function makeGroup(key, title) {
+    const head = document.createElement('button');
+    head.className = 'mode-group'; head.dataset.group = key;
+    head.innerHTML = `<span class="chev">▸</span><b>${title}</b>`;
+    const body = document.createElement('div');
+    body.className = 'mode-group-body';
+    head.onclick = () => openGroup(key);          // opens this group and closes the other
+    modeList.appendChild(head); modeList.appendChild(body);
+    groups[key] = { head, body, open: false };
+    return body;
+  }
+  function openGroup(key) {
+    for (const [k, g] of Object.entries(groups)) {
+      g.open = k === key;
+      g.body.hidden = !g.open;
+      g.head.classList.toggle('open', g.open);
+      g.head.querySelector('.chev').textContent = g.open ? '▾' : '▸';
+    }
+  }
+  const modeButton = (host, id, name, sub, n, onclick, kind) => {
     const b = document.createElement('button');
     b.className = 'mode-btn';
-    b.dataset.id = m.id;
-    b.innerHTML = `<span class="ic">${svg(m.id)}</span><span><b>${m.name}</b><span class="s">${m.sub}</span></span><span class="num">${i + 1}</span>`;
-    b.onclick = () => selectMode(m.id);
-    modeList.appendChild(b);
-  });
+    b.dataset.id = id;
+    if (kind !== undefined) b.dataset.kind = kind;
+    b.innerHTML = `<span class="ic">${svg(id)}</span><span><b>${name}</b><span class="s">${sub}</span></span><span class="num">${n}</span>`;
+    b.onclick = onclick;
+    host.appendChild(b);
+  };
+  const oneBody = makeGroup('one', 'One knob demo'), twoBody = makeGroup('two', 'Two knob demo');
+  MODES.filter(m => m.id !== 'pair').forEach((m, i) => modeButton(oneBody, m.id, m.name, m.sub, i + 1, () => selectMode(m.id)));
+  PAIR_ITEMS.forEach((it, i) => modeButton(twoBody, 'pair', it.name, it.sub, i + 1, () => {
+    ctl.params.pair.kind = it.kind;
+    if (ctl.mode === 'pair') { renderModePanel(); save(); } else selectMode('pair');
+  }, it.kind));
 
   function selectMode(id) {
     // v0.4.0: a live session is either one drive or the Two knob demo's two drives
@@ -143,14 +179,18 @@ function setFold(btn, open) {
 
   function renderModePanel() {
     const m = MODE_BY_ID[ctl.mode];
-    [...modeList.children].forEach(b => b.classList.toggle('active', b.dataset.id === m.id));
+    const kindNow = ctl.params.pair.kind;
+    modeList.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.id === m.id
+      && (b.dataset.kind === undefined || +b.dataset.kind === kindNow)));
+    if (!groups.one.open && !groups.two.open) openGroup(m.id === 'pair' ? 'two' : 'one');
     $('modeIcon').innerHTML = svg(m.id);
-    $('modeName').textContent = m.name;
+    $('modeName').textContent = m.id === 'pair' ? 'Two knob demo · ' + pairItemName(kindNow) : m.name;
     $('modeDesc').textContent = m.desc;
     const host = $('modeParams'); host.innerHTML = '';
     const pv = ctl.params[m.id];
     for (const p of m.params) {
       if (p.for && !p.for.includes(pv.kind)) continue;     // v0.4.0: only the sliders of the chosen demo
+      if (m.id === 'pair' && p.k === 'kind') continue;      // (3 Dec) chosen in the left menu, not here
       buildParam(host, p, pv, p.k === 'kind' ? () => { save(); renderModePanel(); } : save);
     }
     if (!m.params.length) host.innerHTML = '<div class="note">No settings. Use this to feel the bare motor.</div>';

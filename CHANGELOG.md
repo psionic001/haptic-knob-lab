@@ -4,6 +4,9 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
 [DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
 
 ## v0.4.0 (2 Dec; simulator and fake drives)
+- **Left menu in two groups** (3 Dec): **One knob demo** and **Two knob demo**. Clicking one opens it and closes
+  the other. The five two-knob demos (Linked shaft, Two-key launch, Tug of war, Remote surgery, Two-person safe) are
+  menu items now, not tabs on the right panel. Menu items are 30 % lower so more fit; icons and text unchanged.
 - **Two knob demo** (new menu item): two drives on one cable, two knobs on screen.
   - **Linked shaft:** turn either knob and the other follows; hold one and the other feels held. Ratio 1-8
     (a gearbox: one knob turns easily, the other pushes harder), a Reverse switch, stiffness and a slip clutch.
