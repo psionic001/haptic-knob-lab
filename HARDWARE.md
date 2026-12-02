@@ -38,7 +38,10 @@ Files in [`3D-print-files/`](3D-print-files/): `Motor bracket (80 mm flange).STE
 - **Walls:** 6 or more, so the hub around the shaft is solid.
 - **Shaft bore and keyway:** these printed very tight on my printer. Open both up by about 0.2 mm before
   printing, or ream after. Revised files will follow once I've reprinted and tested them.
-- The knob is keyed onto the motor shaft. Keep it small: no lever or arm on the shaft.
+- **Knob shape (safety):** use a small, round, smooth knob. Nothing that can catch clothing, hair or jewellery,
+  hit a hand, or trap a finger or any other body part against the bench: no lever, arm, handle, pointer or spokes,
+  and no protruding screws. The motor can turn it suddenly and hard.
+- The knob is keyed onto the motor shaft.
 
 ## Credit
 

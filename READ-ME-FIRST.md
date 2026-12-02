@@ -10,7 +10,9 @@ haptic knob: detents, end stops, springs, drag, a flywheel and more, in a browse
 ## Before you connect a drive
 1. **ONE drive only, on its own cable.** The app refuses to start if it finds more than one EtherCAT device.
    Never point it at a motion rig.
-2. Motor clamped, a small knob on the shaft (no lever or arm), the drive's mains switch within reach.
+2. Motor clamped, with only a small, round, smooth knob on the shaft: no lever, arm, handle or pointer, nothing
+   that can catch clothing or hair, hit a hand, or trap a finger or other body part against the bench.
+   The drive's mains switch within reach.
 3. Close any other EtherCAT master (a motion-control program, TwinCAT, vendor tools).
 4. **The app changes one drive setting: C06.20 runaway protection = 0 (off)** while it runs, because a
    hand turning against the motor trips Er06.0. On the A6 an SDO write **is kept after a power cycle**, so

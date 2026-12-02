@@ -10,7 +10,8 @@ Parts list: [HARDWARE.md](HARDWARE.md).
 
 > **⚠ This drives a real servo motor.** It's an experimental demo, tested on one drive under Windows 11.
 > Linux and Raspberry Pi are untested. Read [READ-ME-FIRST.md](READ-ME-FIRST.md) before you connect a drive,
-> keep the motor clamped with only a small knob on the shaft, and keep the drive's mains switch within reach.
+> keep the motor clamped with only a small, round, smooth knob on the shaft (nothing that can catch clothing, hit a
+> hand or trap a finger against the bench), and keep the drive's mains switch within reach.
 > You use it at your own risk (see the MIT licence).
 
 ## The story
