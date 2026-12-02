@@ -27,6 +27,11 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
     ENABLE now counts the drives on the cable itself (one = one knob, two = two knobs, more = refused), so it
     no longer matters which mode is on screen when you connect, and the screen no longer jumps back to the
     Two knob demo.
+  - **ENABLE clears a drive fault left over from before** (3 Dec, bench: both drives showed fault 0x8700 after
+    the app was closed while switched on, and ENABLE stopped at stage 1). It used to stop at stage 1, and stage 3
+    refused a faulted drive, while a fault can only be reset in stage 3, so it could never clear. Now ENABLE
+    carries on to stage 3 (power stage off) and resets the fault on either drive. Switching on is still refused
+    while a fault remains.
     C06.20 is recorded and put back on both drives. Speed mode and the torque-filter test are off for two knobs.
   - Its own stage 3 checklist: round, smooth knobs on both shafts, and everyone can reach STOP.
 - **Just ENABLE and STOP.** After the first-run set-up wizard, ENABLE connects, checks and switches on by

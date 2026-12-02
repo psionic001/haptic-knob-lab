@@ -832,8 +832,9 @@ class Worker:
             g.append('Units not verified: run the one-turn check first.')
         if self.healthy_since is None or time.perf_counter() - self.healthy_since < FEEL_HEALTHY_S:
             g.append('The link must run %d s with no lost frames or stalls.' % FEEL_HEALTHY_S)
-        if self.fault:
-            g.append('Drive reports a fault.')
+        # (3 Dec) a drive fault no longer blocks stage 3: OP keeps the power stage off, the fault can only be
+        # reset in OP (SAFE-OP ignores the controlword), and ENABLE is still refused while a drive is in fault.
+        # Before this, a fault left by closing the app while switched on could never be cleared from the app.
         return g
 
     def cmd_feel(self, m):

@@ -230,17 +230,21 @@
     }
     if (auto.reconnect) return;
     auto.seen = true;
-    const d = st.drive || {}, u = st.units || {};
+    const d0 = st.drive || {}, u = st.units || {};
+    // (3 Dec) a fault on EITHER drive counts (two knobs); it is reset once the link is up (stage 2/3), so a
+    // fault left by closing the app while switched on no longer stops ENABLE at stage 1
+    const bdv = (st.twoKnob && st.b && st.b.drive) || {};
+    const d = Object.assign({}, d0, { fault: d0.fault || bdv.fault, faultText: d0.faultText || bdv.faultText });
     // v0.3.2 one button: put the app's own drive-setting changes back and reset a drive fault on the way
     if (auto.enable && stage === 'look' && st.pending && st.pending.length) {
       if (!auto.sent.restore) { auto.sent.restore = Date.now(); autoMsg('Starting: putting drive settings back…'); post({ cmd: 'restoreSettings' }); return; }
       if (Date.now() - auto.sent.restore < 3000) return;
     }
-    if (auto.enable && d.fault && (stage === 'feel' || stage === 'listen')) {
+    if (auto.enable && d.fault && stage === 'feel' && st.stage === 'feel') {      // only once fully in OP
       if (!auto.sent.reset) { auto.sent.reset = Date.now(); autoMsg('Starting: resetting the drive fault…'); post({ cmd: 'faultReset' }); return; }
       if (Date.now() - auto.sent.reset < 1500) return;
     }
-    const why = d.fault ? 'the drive reports a fault' + (d.faultText ? ' (' + d.faultText + ')' : '')
+    const why = (d.fault && !(auto.enable && (stage === 'look' || stage === 'listen' || auto.sent.feel && !auto.sent.reset))) ? 'the drive reports a fault' + (d.faultText ? ' (' + d.faultText + ')' : '')
       : (st.pending && st.pending.length) ? 'drive settings need putting back'
       : st.alert ? st.alert : '';
     if (why) return autoStop(auto.enable ? 'Could not switch on: ' + why + (/power cycle/.test(why) ? '. Switch the drive off and on at the mains, then press ENABLE.' : '.')
