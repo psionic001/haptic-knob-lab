@@ -103,6 +103,7 @@ stages by itself, and each one has to pass before the next:
   never drive a whole machine.
 - **Direction check** once a day, and whenever the drives change: you turn each knob a quarter turn clockwise
   and the app works out which way each drive counts. Nothing goes further until it has passed.
+  The Drive link panel shows the result (**Knob direction**) and a **Check direction again** button.
 - **Keep the app in front:** if its tab is hidden or the screen stops updating for 0.5 s, the drive stops.
 - **Lost frames, PC stalls, encoder jumps, drive faults:** all stop the drive.
 - **One drive setting changes while it runs:** C06.20 runaway protection is switched off, because a hand turning

@@ -368,14 +368,25 @@
   // turns each knob clockwise then anticlockwise, and refuses stage 2 until it has passed today for these drives.
   function dcHTML(p) {
     return `<div class="units dircheck">
-      <div class="kv"><span>Direction check</span><b id="${p}DcState">–</b></div>
+      <div class="kv"><span>Knob direction</span><b id="${p}DcState">–</b></div>
       <div class="dc-step" id="${p}DcStep"></div>
       <div class="dc-bars" id="${p}DcBars"></div>
-      <div class="lk-row">${btn(p + 'DcStart', 'Start again')}</div>
+      <div class="lk-row">${btn(p + 'DcStart', 'Start again')}${p === 'lk' ? btn('lkDcAgain', 'Check direction again') : ''}</div>
     </div>`;
   }
   function dcWire(p) {
     const e = $(p + 'DcStart'); if (e) e.onclick = () => post({ cmd: 'dirCheck', action: 'start' });
+    const a = $(p + 'DcAgain'); if (a) a.onclick = dcAgain;
+  }
+  // v0.4.0 (psionic001, 2 Dec: "where's the button preference to set the direction? It's not obvious"). The
+  // direction is always shown here; this button runs the check again. While connecting it simply restarts; once
+  // past that, it switches off, clears today's check and reconnects, so the check runs again (power stays off).
+  function dcAgain() {
+    if (!st || !connected()) return;
+    if (st.stage === 'look') { post({ cmd: 'dirCheck', action: 'start' }); return; }
+    post({ cmd: 'dirCheck', action: 'forget' });
+    autoStart(false); auto.reconnect = true; auto.fake = st.source === 'fake'; auto.ifname = localStorage.getItem('hkl-adapter') || '';
+    autoMsg('Switching off and reconnecting for the direction check…'); post({ cmd: 'disconnect' });
   }
   // One instruction (psionic001, 2 Dec: "just write, turn both knobs clockwise"). The app works out each drive's
   // direction from the turn; a knob turned the wrong way is told so, and "Start again" always starts afresh.
@@ -389,8 +400,8 @@
     if (!$(p + 'DcState') || !st) return;
     const d = st.dirCheck || {}, need = !d.ok || !!d.running;
     const box = $(p + 'DcStep').closest('.dircheck');
-    if (box) { box.classList.toggle('dc-active', need); box.hidden = !need && !d.justPassed; }
-    set(p + 'DcState', need ? 'turn the knob' + (d.n === 2 ? 's' : '') : '✓ done (' + dcDirs(d) + ')', need ? 'warn' : 'ok');
+    if (box) { box.classList.toggle('dc-active', need); box.hidden = p !== 'lk' && !need && !d.justPassed; }
+    set(p + 'DcState', need ? 'turn the knob' + (d.n === 2 ? 's' : '') : '✓ ' + dcDirs(d), need ? 'warn' : 'ok');
     let step = need ? `Turn ${d.n === 2 ? 'both knobs' : 'the knob'} a quarter turn <b>clockwise</b> (looking at the knob face).` : '';
     if (d.hint) step += `<div class="dc-hint">${d.hint}</div>`;
     const e = $(p + 'DcStep'); if (e && e.innerHTML !== step) e.innerHTML = step;
@@ -398,6 +409,7 @@
     const bars = need ? pe.map((v, k) => `<div class="dc-row">${d.n === 2 ? `<em>${k ? 'B' : 'A'}</em>` : ''}<div class="dc-bar"><span style="width:${Math.round(v * 100)}%"></span></div>${v >= 1 ? '<i>✓</i>' : ''}</div>`).join('') : '';
     const bb = $(p + 'DcBars'); if (bb && bb.innerHTML !== bars) bb.innerHTML = bars;
     const sb = $(p + 'DcStart'); if (sb) sb.hidden = !need;
+    const ag = $(p + 'DcAgain'); if (ag) ag.hidden = need;
   }
 
   function recBlock() {

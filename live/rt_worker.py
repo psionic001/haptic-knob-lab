@@ -404,6 +404,12 @@ class Worker:
     def cmd_dir_check(self, action):
         if action == 'start':
             self.dir_start(announce=True)
+        elif action == 'forget':
+            # v0.4.0 "Check direction again" while switched on (psionic001, 2 Dec: "where's the button ... to set the
+            # direction?"): drop today's saved check; the page then reconnects and the check runs while connecting.
+            self.units.pop('dir_checked', None)
+            self.save_units()
+            self.event('Direction check cleared: it runs again on the next connect.')
         elif action == 'cancel' and self.dc:
             for key, v in self.dc['orig'].items():
                 self.units[key] = v

@@ -21,7 +21,8 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
 - **Direction check:** "Turn both knobs a quarter turn clockwise" (or "the knob"). The app works out Normal or
   Reversed from each turn itself (factory setting = Normal), says so if a knob went the wrong way, and has a
   Start again button. Needed once a day and whenever the drives change. The manual Normal/Reversed buttons are
-  gone.
+  gone: the Drive link panel always shows **Knob direction** (e.g. "A Normal, B Normal") with a **Check direction
+  again** button, which switches off, reconnects and runs the check (power stays off afterwards).
 - Fixed: "Put back drive settings" (and other hidden rows) showed even when there was nothing to put back. Found on the
   bench: a direction saved weeks earlier for another drive made two linked knobs turn against each other.
 - Found in the browser check and fixed before release: changing the ratio or direction mid-session no longer
