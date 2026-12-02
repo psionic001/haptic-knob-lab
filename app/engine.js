@@ -890,7 +890,10 @@ const HK = (() => {
       const a = this.a, b = this.b;
       b.capUnlocked = a.capUnlocked; b.capPct = a.capPct; b.tripRpm = a.tripRpm; b.selfRpm = a.selfRpm;
       b.params.pair = a.params.pair;
-      if (b.mode !== a.mode) b.setMode(a.mode);
+      // (3 Dec, psionic001: "single motor features are not working" with two drives on the cable) a one-knob
+      // mode runs on knob A only; knob B stays in Free (no torque)
+      const bm = a.mode === 'pair' ? 'pair' : 'free';
+      if (b.mode !== bm) b.setMode(bm);
     }
     // ZERO BOTH (psionic001, 2 Dec: "needs to unlock both and allow turning to the set position, then press to
     // lock/sync them again"): setFree(true) takes all torque off both knobs; setZero() then takes both zeros
@@ -939,8 +942,8 @@ const HK = (() => {
       let TA = 0, TB = 0;
       a.st.pairLim = 0; b.st.pairLim = 0;
       const t = a.time;
-      if (ps.free) {
-        ps.g = null; ps.err = 0;                   // unlocked: no torque at all while both are set by hand
+      if (ps.free || a.mode !== 'pair') {
+        ps.g = null; ps.err = 0;                   // unlocked (or a one-knob mode on knob A): no pair torque
       } else if (p.kind === 0) {
         const g = (p.reverse ? -1 : 1) / Math.max(1, p.ratio);
         [TA, TB] = this._link(thA, thB, g, p.slip, p.stiff, live, capA, capB);

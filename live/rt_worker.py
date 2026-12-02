@@ -548,10 +548,7 @@ class Worker:
             self.compute_vel_limit()
         elif c == 'mode':
             mid = m.get('mode')
-            if self.pairs and mid != 'pair':
-                self.event('This session is the Two knob demo (two drives): other modes need one drive. '
-                           'Disconnect and connect without "Two knob demo" ticked.', 'warn')
-                return
+            # (3 Dec) two drives on the cable: one-knob modes run on knob A, knob B stays in Free (Pair.copy_settings)
             if not self.pairs and mid == 'pair' and self.bus:
                 self.event('The Two knob demo needs two drives: Disconnect, tick "Two knob demo", connect again.', 'warn')
                 return

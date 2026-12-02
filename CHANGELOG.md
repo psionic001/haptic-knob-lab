@@ -22,6 +22,8 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
     trip). Simulator: 0.11-0.19 N.m at 8:1, and A still turns easily against a held B.
   - ENABLE, STOP, a fault, lost frames or an oscillation cut on either knob acts on both.
   - The app accepts exactly two EtherCAT devices only for this demo; normal sessions still need exactly one.
+  - **One-knob modes with two drives connected** (3 Dec, bench: "single motor features are not working"): they
+    used to be refused until you disconnected. Now they run on knob A, and knob B gets no torque.
     C06.20 is recorded and put back on both drives. Speed mode and the torque-filter test are off for two knobs.
   - Its own stage 3 checklist: round, smooth knobs on both shafts, and everyone can reach STOP.
 - **Just ENABLE and STOP.** After the first-run set-up wizard, ENABLE connects, checks and switches on by

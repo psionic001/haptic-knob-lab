@@ -1252,8 +1252,9 @@ class Pair:
         a, b = self.a, self.b
         b.capUnlocked, b.capPct, b.tripRpm, b.selfRpm = a.capUnlocked, a.capPct, a.tripRpm, a.selfRpm
         b.params['pair'] = a.params['pair']
-        if b.mode != a.mode:
-            b.set_mode(a.mode)
+        bm = 'pair' if a.mode == 'pair' else 'free'     # a one-knob mode runs on knob A only (see engine.js)
+        if b.mode != bm:
+            b.set_mode(bm)
 
     def set_zero(self):
         """ZERO BOTH, second press: both zeros where the knobs are now, and lock again (see engine.js)."""
@@ -1312,7 +1313,7 @@ class Pair:
         b.st.pairLim = 0.0
         t = a.time
         TA = TB = 0.0
-        if ps.free:
+        if ps.free or a.mode != 'pair':
             ps.g, ps.err = None, 0.0
         elif p['kind'] == 0:
             g = (-1 if p['reverse'] else 1) / max(1, p['ratio'])

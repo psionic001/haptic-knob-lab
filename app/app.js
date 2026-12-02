@@ -126,11 +126,13 @@ function setFold(btn, open) {
 
   function selectMode(id) {
     // v0.4.0: a live session is either one drive or the Two knob demo's two drives
-    if (bridge.active() && bridge.twoKnob && bridge.twoKnob() !== (id === 'pair')) {
-      flash(id === 'pair' ? 'Two knob demo: Disconnect, then Start again (it needs two drives)'
-                          : 'Two-drive session: Disconnect first to use one knob');
+    // (3 Dec) two drives connected: one-knob modes run on knob A (knob B gets no torque)
+    if (bridge.active() && bridge.twoKnob && id === 'pair' && !bridge.twoKnob()) {
+      flash('Two knob demo: Disconnect, then Start again (it needs two drives)');
       return;
     }
+    if (bridge.active() && bridge.twoKnob && bridge.twoKnob() && id !== 'pair' && ctl.mode === 'pair')
+      flash('Two drives connected: this mode runs on knob A; knob B has no torque');
     if (id !== 'pair' && ctl.mode === 'pair') { ctl2.stop(); sim2.hand.held = false; }
     ctl.setMode(id);
     bridge.send({ cmd: 'mode', mode: id });

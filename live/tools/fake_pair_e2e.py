@@ -65,7 +65,10 @@ def main():
         check('session is the Two knob demo, mode pair', s.get('twoKnob') is True and s['mode'] == 'pair', s['mode'])
         r.cmd(cmd='mode', mode='spring')
         time.sleep(0.2)
-        check('other modes refused in a two-drive session', r.status()['mode'] == 'pair')
+        check('one-knob modes allowed with two drives (3 Dec)', r.status()['mode'] == 'spring', r.status()['mode'])
+        r.cmd(cmd='mode', mode='pair')
+        time.sleep(0.2)
+        check('and back to the Two knob demo', r.status()['mode'] == 'pair', r.status()['mode'])
 
         s = to_feel(r, {'kind': 0, 'ratio': 1, 'reverse': 0, 'stiff': 100, 'slip': 60})
         check('stage 3 (OP) reached', s['stage'] == 'feel')
@@ -177,6 +180,33 @@ def main():
         let_go(r, 1)
         time.sleep(0.3)
         check('torque never above the cap', r.max_out_units <= 300, '%d units' % r.max_out_units)
+
+        # (3 Dec) a one-knob mode with two drives connected: it runs on knob A, knob B gets no torque
+        r.cmd(cmd='stop')
+        r.wait(lambda s: s['state'] == 'disabled' and s['b']['state'] == 'disabled')
+        r.cmd(cmd='mode', mode='spring')
+        time.sleep(0.2)
+        r.cmd(cmd='zero')
+        time.sleep(0.2)
+        enable_and_arm(r)
+        s = r.status()
+        hand(r, 0, s['theta'], s['theta'] + math.radians(60), 0.8)
+        time.sleep(0.6)
+        s = r.status()
+        check('Spring on two drives: knob A pushes back', s['mode'] == 'spring' and abs(s['outUnits']) > 20,
+              '%s, A %d units' % (s['mode'], s['outUnits']))
+        check('Spring on two drives: knob B gets no torque', s['b']['outUnits'] == 0, '%d units' % s['b']['outUnits'])
+        sb = s['b']['theta']
+        hand(r, 1, sb, sb + math.radians(60), 0.8)
+        time.sleep(0.4)
+        s = r.status()
+        check('turning knob B: still no torque on B, and A is not linked to it', s['b']['outUnits'] == 0
+              and abs(s['outUnits']) > 20, 'B %d, A %d units' % (s['b']['outUnits'], s['outUnits']))
+        let_go(r, 0)
+        let_go(r, 1)
+        time.sleep(0.5)
+        r.cmd(cmd='stop')
+        r.wait(lambda s: s['state'] == 'disabled')
 
         r.cmd(cmd='disconnect')
         s = r.wait(lambda s: s['stage'] == 'off')
