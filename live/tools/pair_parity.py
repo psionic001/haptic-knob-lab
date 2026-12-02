@@ -26,6 +26,21 @@ S.append(scen({'kind': 1, 'key': 90, 'window': 0.5, 'spring': 40}, 4000,
 S.append(scen({'kind': 1, 'key': 90, 'window': 0.5, 'spring': 60}, 3000,
               lambda t: 2 * min(t, 0.1) * 10 + ramp(0.5, 0.8, 98)(t),
               lambda t: ramp(1.6, 1.9, 98)(t)))                                    # fail
+# v0.4.0 (2 Dec): gearbox 8:1 with friction help, tug of war, remote surgery (delay, wall, sponge), two-person safe
+S.append(scen({'kind': 0, 'ratio': 8, 'reverse': 0, 'stiff': 60, 'slip': 60}, 3000,
+              lambda t: 2 * min(t, 0.1) * 10 + 400 * math.sin(1.3 * t) * min(1, t), lambda t: 60 * math.sin(2 * t)))
+S.append(scen({'kind': 2, 'stiff': 70, 'line': 60}, 5000,
+              lambda t: 2 * min(t, 0.1) * 10 + ramp(0.5, 1.5, 150)(t) - ramp(3.5, 4.0, 150)(t), lambda t: ramp(0.5, 1.0, 10)(t)))
+S.append(scen({'kind': 3, 'stiff': 60, 'delay': 100, 'obst': 0, 'wall': 45}, 3000,
+              lambda t: 2 * min(t, 0.1) * 10 + ramp(0.3, 1.5, 90)(t), lambda t: ramp(0.4, 1.6, 60)(t)))
+S.append(scen({'kind': 3, 'stiff': 40, 'delay': 0, 'obst': 1, 'wall': 30}, 2000,
+              lambda t: 2 * min(t, 0.1) * 10 + 50 * math.sin(3 * t), lambda t: 40 * math.sin(3 * t - 0.2)))
+S.append(scen({'kind': 4, 'nA': 30, 'nB': 70, 'click': 60}, 5000,
+              lambda t: 2 * min(t, 0.1) * 10 + ramp(0.3, 0.9, 106)(t),
+              lambda t: ramp(1.8, 2.6, 252)(t)))
+S.append(scen({'kind': 4, 'nA': 30, 'nB': 70, 'click': 60}, 12000,              # open, re-lock, A off and back
+              lambda t: 2 * min(t, 0.1) * 10 + ramp(0.3, 0.9, 106)(t) + ramp(9, 9.3, 20)(t) - ramp(9.6, 9.9, 20)(t),
+              lambda t: ramp(1.8, 2.6, 252)(t)))
 with open(os.path.join(HERE, 'pair_parity.json'), 'w') as f:
     json.dump(S, f)
 
@@ -48,9 +63,12 @@ for k, s in enumerate(S):
         ua, ub = pr.tick(ca, cb)
         ja, jb = js[k]['res'][i]
         worst = max(worst, abs(ua - ja), abs(ub - jb))
-    same = worst <= 1 and pr.ps.phase == js[k]['phase'] and pr.ps.launches == js[k]['launches'] and pr.ps.fails == js[k]['fails']
+    extra = (pr.ps.winsA, pr.ps.winsB, pr.ps.opens, pr.ps.scrambles, pr.ps.sp)
+    same = (worst <= 1 and pr.ps.phase == js[k]['phase'] and pr.ps.launches == js[k]['launches']
+            and pr.ps.fails == js[k]['fails'] and list(extra) == js[k]['extra'])
     bad += not same
-    print('%-5s scenario %d %s: max diff %d units, phase %s/%s, launches %d, fails %d' % (
-        'MATCH' if same else 'DIFF', k, s['params'], worst, pr.ps.phase, js[k]['phase'], pr.ps.launches, pr.ps.fails))
+    print('%-5s scenario %d %s: max diff %d units, phase %s/%s, launches %d, fails %d, wins/opens %s / js %s' % (
+        'MATCH' if same else 'DIFF', k, s['params'], worst, pr.ps.phase, js[k]['phase'], pr.ps.launches, pr.ps.fails,
+        list(extra), js[k]['extra']))
 print('ALL MATCH' if not bad else '%d DIFFER' % bad)
 sys.exit(1 if bad else 0)

@@ -560,9 +560,13 @@ class Worker:
                 self.event(ctl.notice, 'warn')
         elif c == 'zero':
             if self.pairc is not None:
-                self.pairc.set_zero()
+                self.pairc.set_zero()                  # v0.4.0: also locks both again after 'pairFree'
             else:
                 ctl.set_zero()
+        elif c == 'pairFree':
+            # v0.4.0 ZERO BOTH, first press (psionic001, 2 Dec): no torque on either knob while both are set by hand
+            if self.pairc is not None:
+                self.pairc.set_free(bool(m.get('on')))
         elif c == 'resetI':
             ctl.reset_i()
         elif c == 'newNut':

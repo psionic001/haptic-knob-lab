@@ -244,18 +244,27 @@ const HK = (() => {
     // v0.4.0 (psionic001, 2 Dec): two knobs, one feel. Needs exactly two drives on the cable (live) or runs as two
     // virtual knobs (simulator). Both knobs use this mode together; the Pair class below links them.
     { id: 'pair', name: 'Two knob demo', sub: 'Two knobs, one feel',
-      desc: 'Linked shaft: turn either knob and the other follows; hold one and the other feels held. Reversed turns the second knob the other way, like meshed gears. A gear ratio makes knob A turn easily while knob B pushes that many times harder. Two-key launch: both keys must click into their end stop within the time window, or the launch fails.',
+      desc: 'Linked shaft: turn either knob and the other follows; hold one and the other feels held. Reversed turns the second knob the other way, like meshed gears; a gear ratio makes knob A turn easily while knob B pushes that many times harder. Two-key launch: both keys must click into their end stop within the time window. Tug of war: two people, one knob each, both turn clockwise; drag the rope past the line to win. Remote surgery: knob A is your hand, knob B the robot; B can touch an obstacle A cannot, and added delay shows why remote surgery is hard. Two-person safe: each person dials their own number by feel, A first, then B while A holds.',
       params: [
         { k: 'kind', label: 'Demo', type: 'choice', def: 0,
-          options: [{ v: 0, label: 'Linked shaft' }, { v: 1, label: 'Two-key launch' }] },
+          options: [{ v: 0, label: 'Linked shaft' }, { v: 1, label: 'Two-key launch' }, { v: 2, label: 'Tug of war' },
+                    { v: 3, label: 'Remote surgery' }, { v: 4, label: 'Two-person safe' }] },
         { k: 'ratio', label: 'Gear ratio (A turns per B turn)', min: 1, max: 8, step: 1, def: 1, unit: ' : 1', for: [0] },
         { k: 'reverse', label: 'Direction', type: 'choice', def: 0, for: [0],
           options: [{ v: 0, label: 'Same way' }, { v: 1, label: 'Reversed' }] },
-        { k: 'stiff', label: 'Link stiffness', min: 10, max: 100, step: 1, def: 60, unit: '%', for: [0] },
+        { k: 'stiff', label: 'Link stiffness', min: 10, max: 100, step: 1, def: 60, unit: '%', for: [0, 2, 3] },
         { k: 'slip', label: 'Slips after', min: 5, max: 90, step: 1, def: 60, unit: '°', for: [0] },
         { k: 'key', label: 'Key turn', min: 45, max: 120, step: 5, def: 90, unit: '°', for: [1] },
         { k: 'window', label: 'Turn both within', min: 0.1, max: 2, step: 0.1, def: 0.5, unit: ' s', for: [1] },
-        { k: 'spring', label: 'Key spring', min: 10, max: 100, step: 1, def: 40, unit: '%', for: [1] }],
+        { k: 'spring', label: 'Key spring', min: 10, max: 100, step: 1, def: 40, unit: '%', for: [1] },
+        { k: 'line', label: 'Win line', min: 30, max: 180, step: 5, def: 90, unit: '°', for: [2] },
+        { k: 'delay', label: 'Added delay', min: 0, max: 200, step: 5, def: 0, unit: ' ms', for: [3] },
+        { k: 'obst', label: 'Obstacle at knob B', type: 'choice', def: 0, for: [3],
+          options: [{ v: 0, label: 'Hard wall' }, { v: 1, label: 'Soft sponge' }] },
+        { k: 'wall', label: 'Obstacle at', min: 15, max: 180, step: 5, def: 45, unit: '°', for: [3] },
+        { k: 'nA', label: 'Knob A number', min: 0, max: 99, step: 1, def: 30, unit: '', for: [4] },
+        { k: 'nB', label: 'Knob B number', min: 0, max: 99, step: 1, def: 70, unit: '', for: [4] },
+        { k: 'click', label: 'Click strength', min: 0, max: 100, step: 1, def: 50, unit: '%', for: [4] }],
       actions: ['set'] },
   ];
   const MODE_BY_ID = Object.fromEntries(MODES.map(m => [m.id, m]));
@@ -824,6 +833,18 @@ const HK = (() => {
   const KEY_BACK_DEG = 3;            // the key's back stop, degrees below rest
   const FAIL_S = 0.4, FAIL_HZ = 60;   // failure buzz
   const en = s => s === 'waiting' || s === 'active';
+  // Gearbox help for the fast knob (A). At N:1 a hand on B feels A's friction and lag N times over (8:1:
+  // 0.4-0.75 N.m, simulator 2 Dec). Moving: cancel part of A's kinetic friction (0.02 of 0.03, so A never
+  // coasts by itself); plus one-sided speed matching in Pair.tick. Result 8:1: 0.11-0.19 N.m. (A 'still' help
+  // over the stiction added nothing and made A heavier to hold against a held B, so it is not used.)
+  const PAIR_FC = 0.02, PAIR_FC_W = 2;
+  const PAIR_VFF = 0.6;    // x C_STABLE; 1.0 started to ring
+  function fricAssist(T, w) {
+    return clamp(Math.abs(w) / PAIR_FC_W, 0, 1) * PAIR_FC * Math.sign(w);
+  }
+  const TUG_SLIP = 90, TUG_PAUSE_S = 1.5;          // tug of war: rope slip (deg), pause after a win (s)
+  const SURG_HIST = 256, SURG_SLIP = 90;           // remote surgery: delay buffer (ms), link slip (deg)
+  const SAFE2_HOLD_S = 0.6, SAFE2_OPEN_S = 5;      // two-person safe: rest on the number, stays open
 
   function keyTorque(x, w, p, cap, held, failed) {
     const K0 = d2r(p.key), xin = KEY_IN * K0;
@@ -845,7 +866,11 @@ const HK = (() => {
     constructor(a, b) {
       this.a = a; this.b = b;
       this.ps = { off: 0, phase: 'reset', inA: false, inB: false, tA: 0, tB: 0, failT: -99, launchT: -99,
-                  dt: 0, launches: 0, fails: 0, buzz: 0, g: null, err: 0 };
+                  dt: 0, launches: 0, fails: 0, buzz: 0, g: null, err: 0,
+                  free: false,                                                   // ZERO BOTH: unlocked
+                  tug: 'play', r0A: 0, r0B: 0, rope: 0, winsA: 0, winsB: 0, winner: '', wonT: -99,
+                  hA: null, hB: null, hi: 0,                                     // surgery delay buffer
+                  sp: 'A', holdT: 0, openT: -99, opens: 0, scrambles: 0, iA: null, iB: null, rearm: false };
       this.prevA = a.state; this.prevB = b.state;
     }
     // Settings come from knob A's controller (one Safety panel, one set of sliders).
@@ -855,7 +880,32 @@ const HK = (() => {
       b.params.pair = a.params.pair;
       if (b.mode !== a.mode) b.setMode(a.mode);
     }
-    setZero() { this.a.setZero(); this.b.setZero(); this.ps.off = 0; this.ps.phase = 'reset'; }
+    // ZERO BOTH (psionic001, 2 Dec: "needs to unlock both and allow turning to the set position, then press to
+    // lock/sync them again"): setFree(true) takes all torque off both knobs; setZero() then takes both zeros
+    // where the knobs are now and locks them again.
+    setZero() {
+      this.a.setZero(); this.b.setZero();
+      const ps = this.ps;
+      ps.off = 0; ps.phase = 'reset'; ps.free = false; ps.g = null; ps.err = 0;
+      ps.tug = 'play'; ps.r0A = 0; ps.r0B = 0; ps.rope = 0; ps.hA = null; ps.sp = 'A'; ps.holdT = this.a.time; ps.rearm = false;
+    }
+    setFree(on) { this.ps.free = !!on; }
+    // spring + damper between angle B and g x angle A; slips past slipDeg; re-anchors (no snap) when it arms
+    // or g changes, keeping any twist already held
+    _link(thA, thB, g, slipDeg, stiff, live, capA, capB) {
+      const a = this.a, b = this.b, ps = this.ps;
+      if (!live || ps.g !== g) ps.off = thB - g * thA - (live && ps.g !== null ? (ps.err || 0) : 0);
+      ps.g = live ? g : null;
+      let e = thB - g * thA - ps.off;
+      const slip = d2r(slipDeg);
+      if (e > slip) { ps.off += e - slip; e = slip; } else if (e < -slip) { ps.off += e + slip; e = -slip; }
+      const K = PAIR_KMAX * stiff / 100;
+      const D = PAIR_DFRAC * C.C_STABLE;
+      const TB = clamp(-(K * e + D * (b.w - g * a.w)), -capB, capB);
+      const TA = clamp(-g * TB, -capA, capA);
+      ps.err = e;
+      return [TA, TB];
+    }
     _sync() {
       const a = this.a, b = this.b;
       for (const [x, y, px, nx] of [[a, b, this.prevA, 'A'], [b, a, this.prevB, 'B']]) {
@@ -875,23 +925,92 @@ const HK = (() => {
       const capA = a.capNm(), capB = b.capNm();
       const live = a.state === 'active' && b.state === 'active';
       let TA = 0, TB = 0;
-      if (p.kind === 0) {
+      a.st.pairLim = 0;
+      const t = a.time;
+      if (ps.free) {
+        ps.g = null; ps.err = 0;                   // unlocked: no torque at all while both are set by hand
+      } else if (p.kind === 0) {
         const g = (p.reverse ? -1 : 1) / Math.max(1, p.ratio);
-        // No snap when it arms, nor when the ratio, direction or effect changes mid-turn: re-anchor
-        // the link so the twist already held (if any) is kept.
-        if (!live || ps.g !== g) ps.off = thB - g * thA - (live && ps.g !== null ? (ps.err || 0) : 0);
-        ps.g = live ? g : null;
-        let e = thB - g * thA - ps.off;
-        const slip = d2r(p.slip);
-        if (e > slip) { ps.off += e - slip; e = slip; } else if (e < -slip) { ps.off += e + slip; e = -slip; }
-        const K = PAIR_KMAX * p.stiff / 100;
-        const D = PAIR_DFRAC * C.C_STABLE;
-        TB = clamp(-(K * e + D * (b.w - g * a.w)), -capB, capB);
-        TA = clamp(-g * TB, -capA, capA);
-        ps.err = e;
+        [TA, TB] = this._link(thA, thB, g, p.slip, p.stiff, live, capA, capB);
+        if (p.ratio > 1) {
+          // plus speed matching, one-sided: A is pulled up to the speed a hand on B asks for, only while B leads
+          // (nothing when B follows A, or is held)
+          const vA = b.w / g, lead = vA * (vA - a.w) > 0 ? PAIR_VFF * C.C_STABLE * (vA - a.w) : 0;
+          TA = clamp(TA + fricAssist(TA, a.w) + lead, -capA, capA);
+          a.st.pairLim = Math.abs(toRpm(b.w)) * Math.max(1, p.ratio) * 1.15;
+        }
+      } else if (p.kind === 2) {
+        // Tug of war: a rope (reversed 1:1 link) between two people who both turn clockwise to pull.
+        // Rope = half the difference of their turns since the round began; past the line = a win.
+        if (!live || (ps.tug === 'won' && t - ps.wonT > TUG_PAUSE_S)) {
+          ps.tug = 'play'; ps.r0A = thA; ps.r0B = thB; ps.g = null;
+        }
+        ps.rope = ((thA - ps.r0A) - (thB - ps.r0B)) / 2;
+        if (ps.tug === 'play') {
+          [TA, TB] = this._link(thA, thB, -1, TUG_SLIP, p.stiff, live, capA, capB);
+          if (live && Math.abs(ps.rope) >= d2r(p.line)) {
+            ps.tug = 'won'; ps.wonT = t; ps.winner = ps.rope > 0 ? 'A' : 'B';
+            if (ps.rope > 0) ps.winsA++; else ps.winsB++;
+          }
+        } else {
+          ps.g = null; ps.err = 0;
+          const buzz = t - ps.wonT < FAIL_S ? 0.15 * Math.sin(TAU * FAIL_HZ * (t - ps.wonT)) : 0;
+          TA = ps.winner === 'B' ? buzz * capA : 0;
+          TB = ps.winner === 'A' ? buzz * capB : 0;
+        }
+      } else if (p.kind === 3) {
+        // Remote surgery: knob B (the robot) follows knob A (your hand) through a spring, and A feels B's
+        // spring back. Each side sees the other 'delay' ms late. Only B can touch the obstacle.
+        ps.g = null;
+        const N = SURG_HIST, d = Math.min(N - 1, Math.max(0, Math.round(p.delay)));
+        if (!ps.hA || !live) {
+          ps.hA = new Array(N).fill(thA); ps.hB = new Array(N).fill(thB); ps.hi = 0; ps.off = thB - thA;
+        }
+        ps.hi = (ps.hi + 1) % N; ps.hA[ps.hi] = thA; ps.hB[ps.hi] = thB;
+        const j = (ps.hi - d + N) % N, aD = ps.hA[j], bD = ps.hB[j];
+        let eB = thB - aD - ps.off;
+        const slip = d2r(SURG_SLIP);
+        if (eB > slip) { ps.off += eB - slip; eB = slip; } else if (eB < -slip) { ps.off += eB + slip; eB = -slip; }
+        const eA = thA - (bD - ps.off);
+        const K = PAIR_KMAX * p.stiff / 100, Dl = PAIR_DFRAC * C.C_STABLE;
+        TB = -K * eB - Dl * b.w;
+        TA = -K * eA - Dl * a.w;
+        const W = d2r(p.wall);
+        if (thB > W) TB -= (p.obst ? 0.08 : 0.8) * C.K_STABLE * (thB - W) + 0.3 * C.C_STABLE * b.w;
+        TA = clamp(TA, -capA, capA); TB = clamp(TB, -capB, capB);
+        ps.err = eB;
+      } else if (p.kind === 4) {
+        // Two-person safe: each knob is a 100-number dial with light clicks and a sharper tumbler tick on its own
+        // number. A rests on its number, then B on its own while A stays put: OPEN. A moving off first: start again.
+        ps.g = null; ps.err = 0;
+        const sp = TAU / 100;
+        const num = th => ((Math.round(th / sp) % 100) + 100) % 100;
+        const nA = num(thA), nB = num(thB);
+        if (live && ps.iA !== null && nA !== ps.iA && nA === p.nA) pulseFire(a.st, 90, Math.sign(a.w) || 1, capA);
+        if (live && ps.iB !== null && nB !== ps.iB && nB === p.nB) pulseFire(b.st, 90, Math.sign(b.w) || 1, capB);
+        ps.iA = nA; ps.iB = nB;
+        const still = w => Math.abs(w) < d2r(10);
+        const held = ok => { if (!ok) { ps.holdT = t; return false; } return t - ps.holdT >= SAFE2_HOLD_S; };
+        if (!live) { ps.sp = 'A'; ps.holdT = t; }
+        else if (ps.sp === 'A') {
+          if (ps.rearm && nA !== p.nA) ps.rearm = false;           // after a re-lock: A must leave its number first
+          if (held(!ps.rearm && nA === p.nA && still(a.w))) { ps.sp = 'B'; ps.holdT = t; pulseFire(a.st, 100, 1, capA); }
+        } else if (ps.sp === 'B') {
+          if (nA !== p.nA) { ps.sp = 'A'; ps.holdT = t; ps.scrambles++; }
+          else if (held(nB === p.nB && still(b.w))) { ps.sp = 'open'; ps.openT = t; ps.opens++; pulseFire(b.st, 100, 1, capB); }
+        } else if (ps.sp === 'open' && t - ps.openT > SAFE2_OPEN_S) { ps.sp = 'A'; ps.holdT = t; ps.rearm = true; }
+        if (ps.sp === 'open') {
+          TA = -0.02 * capA * Math.tanh(a.w / 0.3); TB = -0.02 * capB * Math.tanh(b.w / 0.3);
+        } else {
+          const amp = cap => (p.click / 100) * Math.min(0.6 * cap, C.K_STABLE * sp / TAU);
+          const AA = amp(capA), AB = amp(capB);
+          TA = -AA * Math.sin(TAU * thA / sp) - C.settleDamp(AA * TAU / sp, a.w) * a.w;
+          TB = -AB * Math.sin(TAU * thB / sp) - C.settleDamp(AB * TAU / sp, b.w) * b.w;
+        }
+        TA += pulseTorque(a.st); TB += pulseTorque(b.st);
       } else {
         ps.g = null; ps.err = 0;
-        const K0 = d2r(p.key), t = a.time;
+        const K0 = d2r(p.key);
         const inNow = x => x >= KEY_IN * K0, outNow = x => x < KEY_OUT * K0;
         if (!live) { ps.phase = 'reset'; ps.inA = ps.inB = false; }
         else {
@@ -1127,6 +1246,9 @@ const HK = (() => {
         const rpmNow = Math.abs(toRpm(this.w));
         let lim = Math.min(this.selfRpm, 0.8 * this.tripRpm);
         if (this.mode === 'flywheel') lim = Math.max(lim, Math.abs(toRpm(this.st.wv)) * 1.05);
+        // v0.4.0 gearbox: knob A may be driven as fast as a hand on knob B makes it go (x ratio), never past
+        // 80 % of the overspeed trip (psionic001, 2 Dec: "8:1 ... too hard to turn the gear (B)")
+        if (this.mode === 'pair' && this.st.pairLim > lim) lim = Math.min(this.st.pairLim, 0.8 * this.tripRpm);
         if (this.mode === 'magnet' || this.mode === 'switch') lim = Math.min(lim, C.MAGNET_SNAP_RPM);
         if (T * this.w > 0 && rpmNow > lim * 0.8) {
           const k = clamp((lim - rpmNow) / (lim * 0.2), 0, 1);

@@ -207,6 +207,7 @@ class State:
         self.safeVis = 0
         self.safeVisU = None
         self.pairT = 0.0          # v0.4.0 Two knob demo torque, set by Pair
+        self.pairLim = 0.0        # v0.4.0 gearbox: speed knob A may be driven to (rpm), set by Pair
 
 
 def pulse_fire(st, sharp, direction, cap):
@@ -1054,6 +1055,9 @@ class Controller:
             lim = min(self.selfRpm, 0.8 * self.tripRpm)
             if self.mode == 'flywheel':
                 lim = max(lim, abs(to_rpm(self.st.wv)) * 1.05)
+            # v0.4.0 gearbox: knob A may be driven as fast as a hand on knob B makes it go (see engine.js)
+            if self.mode == 'pair' and self.st.pairLim > lim:
+                lim = min(self.st.pairLim, 0.8 * self.tripRpm)
             if self.mode in ('magnet', 'switch'):
                 lim = min(lim, C.MAGNET_SNAP_RPM)
             if T * self.w > 0 and rpm_now > lim * 0.8:
@@ -1177,6 +1181,15 @@ KEY_IN, KEY_OUT, KEY_RESET = 0.85, 0.6, 0.3
 KEY_MIN_NM = 0.06                  # the bench knob sticks below ~0.045 N.m
 KEY_BACK_DEG = 3
 FAIL_S, FAIL_HZ = 0.4, 60
+PAIR_FC, PAIR_FC_W = 0.02, 2.0                    # gearbox friction help for knob A (see engine.js)
+PAIR_VFF = 0.6                                     # gearbox speed matching for knob A (see engine.js)
+TUG_SLIP, TUG_PAUSE_S = 90, 1.5
+SURG_HIST, SURG_SLIP = 256, 90
+SAFE2_HOLD_S, SAFE2_OPEN_S = 0.6, 5
+
+
+def fric_assist(T, w):
+    return clamp(abs(w) / PAIR_FC_W, 0, 1) * PAIR_FC * sign(w)
 
 
 def _en(s):
@@ -1216,6 +1229,14 @@ class PairState:
         self.fails = 0
         self.err = 0.0
         self.g = None
+        self.free = False
+        self.tug, self.r0A, self.r0B, self.rope = 'play', 0.0, 0.0, 0.0
+        self.winsA, self.winsB, self.winner, self.wonT = 0, 0, '', -99.0
+        self.hA = self.hB = None
+        self.hi = 0
+        self.sp, self.holdT, self.openT, self.opens, self.scrambles = 'A', 0.0, -99.0, 0, 0
+        self.iA = self.iB = None
+        self.rearm = False
 
 
 class Pair:
@@ -1232,10 +1253,37 @@ class Pair:
             b.set_mode(a.mode)
 
     def set_zero(self):
+        """ZERO BOTH, second press: both zeros where the knobs are now, and lock again (see engine.js)."""
         self.a.set_zero()
         self.b.set_zero()
-        self.ps.off = 0.0
-        self.ps.phase = 'reset'
+        ps = self.ps
+        ps.off, ps.phase, ps.free, ps.g, ps.err = 0.0, 'reset', False, None, 0.0
+        ps.tug, ps.r0A, ps.r0B, ps.rope, ps.hA, ps.sp, ps.holdT = 'play', 0.0, 0.0, 0.0, None, 'A', self.a.time
+        ps.rearm = False
+
+    def set_free(self, on):
+        self.ps.free = bool(on)
+
+    def _link(self, thA, thB, g, slip_deg, stiff, live, capA, capB):
+        a, b, ps = self.a, self.b, self.ps
+        C = a.C
+        if not live or ps.g != g:
+            ps.off = thB - g * thA - (ps.err if (live and ps.g is not None) else 0.0)
+        ps.g = g if live else None
+        e = thB - g * thA - ps.off
+        slip = d2r(slip_deg)
+        if e > slip:
+            ps.off += e - slip
+            e = slip
+        elif e < -slip:
+            ps.off += e + slip
+            e = -slip
+        K = PAIR_KMAX * stiff / 100
+        D = PAIR_DFRAC * C.C_STABLE
+        TB = clamp(-(K * e + D * (b.w - g * a.w)), -capB, capB)
+        TA = clamp(-g * TB, -capA, capA)
+        ps.err = e
+        return TA, TB
 
     def _sync(self):
         a, b = self.a, self.b
@@ -1257,30 +1305,118 @@ class Pair:
         capA, capB = a.cap_nm(), b.cap_nm()
         live = a.state == 'active' and b.state == 'active'
         C = a.C
-        if p['kind'] == 0:
+        a.st.pairLim = 0.0
+        t = a.time
+        TA = TB = 0.0
+        if ps.free:
+            ps.g, ps.err = None, 0.0
+        elif p['kind'] == 0:
             g = (-1 if p['reverse'] else 1) / max(1, p['ratio'])
-            # no snap on arming, nor when ratio/direction/effect changes mid-turn (see engine.js)
-            if not live or ps.g != g:
-                ps.off = thB - g * thA - (ps.err if (live and ps.g is not None) else 0.0)
-            ps.g = g if live else None
-            e = thB - g * thA - ps.off
-            slip = d2r(p['slip'])
-            if e > slip:
-                ps.off += e - slip
-                e = slip
-            elif e < -slip:
-                ps.off += e + slip
-                e = -slip
+            TA, TB = self._link(thA, thB, g, p['slip'], p['stiff'], live, capA, capB)
+            if p['ratio'] > 1:
+                vA = b.w / g
+                lead = PAIR_VFF * C.C_STABLE * (vA - a.w) if vA * (vA - a.w) > 0 else 0.0
+                TA = clamp(TA + fric_assist(TA, a.w) + lead, -capA, capA)
+                a.st.pairLim = abs(to_rpm(b.w)) * max(1, p['ratio']) * 1.15
+        elif p['kind'] == 2:
+            if not live or (ps.tug == 'won' and t - ps.wonT > TUG_PAUSE_S):
+                ps.tug, ps.r0A, ps.r0B, ps.g = 'play', thA, thB, None
+            ps.rope = ((thA - ps.r0A) - (thB - ps.r0B)) / 2
+            if ps.tug == 'play':
+                TA, TB = self._link(thA, thB, -1, TUG_SLIP, p['stiff'], live, capA, capB)
+                if live and abs(ps.rope) >= d2r(p['line']):
+                    ps.tug, ps.wonT, ps.winner = 'won', t, ('A' if ps.rope > 0 else 'B')
+                    if ps.rope > 0:
+                        ps.winsA += 1
+                    else:
+                        ps.winsB += 1
+            else:
+                ps.g, ps.err = None, 0.0
+                buzz = 0.15 * math.sin(TAU * FAIL_HZ * (t - ps.wonT)) if t - ps.wonT < FAIL_S else 0.0
+                TA = buzz * capA if ps.winner == 'B' else 0.0
+                TB = buzz * capB if ps.winner == 'A' else 0.0
+        elif p['kind'] == 3:
+            ps.g = None
+            N = SURG_HIST
+            d = min(N - 1, max(0, int(_js_round(p['delay']))))
+            if ps.hA is None or not live:
+                ps.hA, ps.hB, ps.hi, ps.off = [thA] * N, [thB] * N, 0, thB - thA
+            ps.hi = (ps.hi + 1) % N
+            ps.hA[ps.hi], ps.hB[ps.hi] = thA, thB
+            j = (ps.hi - d + N) % N
+            aD, bD = ps.hA[j], ps.hB[j]
+            eB = thB - aD - ps.off
+            slip = d2r(SURG_SLIP)
+            if eB > slip:
+                ps.off += eB - slip
+                eB = slip
+            elif eB < -slip:
+                ps.off += eB + slip
+                eB = -slip
+            eA = thA - (bD - ps.off)
             K = PAIR_KMAX * p['stiff'] / 100
-            D = PAIR_DFRAC * C.C_STABLE
-            TB = clamp(-(K * e + D * (b.w - g * a.w)), -capB, capB)
-            TA = clamp(-g * TB, -capA, capA)
-            ps.err = e
+            Dl = PAIR_DFRAC * C.C_STABLE
+            TB = -K * eB - Dl * b.w
+            TA = -K * eA - Dl * a.w
+            W = d2r(p['wall'])
+            if thB > W:
+                TB -= (0.08 if p['obst'] else 0.8) * C.K_STABLE * (thB - W) + 0.3 * C.C_STABLE * b.w
+            TA, TB = clamp(TA, -capA, capA), clamp(TB, -capB, capB)
+            ps.err = eB
+        elif p['kind'] == 4:
+            ps.g, ps.err = None, 0.0
+            sp = TAU / 100
+
+            def num(th):
+                return ((int(_js_round(th / sp)) % 100) + 100) % 100
+            nA, nB = num(thA), num(thB)
+            if live and ps.iA is not None and nA != ps.iA and nA == p['nA']:
+                pulse_fire(a.st, 90, sign(a.w) or 1, capA)
+            if live and ps.iB is not None and nB != ps.iB and nB == p['nB']:
+                pulse_fire(b.st, 90, sign(b.w) or 1, capB)
+            ps.iA, ps.iB = nA, nB
+
+            def still(w):
+                return abs(w) < d2r(10)
+
+            def held(ok):
+                if not ok:
+                    ps.holdT = t
+                    return False
+                return t - ps.holdT >= SAFE2_HOLD_S
+            if not live:
+                ps.sp, ps.holdT = 'A', t
+            elif ps.sp == 'A':
+                if ps.rearm and nA != p['nA']:
+                    ps.rearm = False
+                if held(not ps.rearm and nA == p['nA'] and still(a.w)):
+                    ps.sp, ps.holdT = 'B', t
+                    pulse_fire(a.st, 100, 1, capA)
+            elif ps.sp == 'B':
+                if nA != p['nA']:
+                    ps.sp, ps.holdT = 'A', t
+                    ps.scrambles += 1
+                elif held(nB == p['nB'] and still(b.w)):
+                    ps.sp, ps.openT = 'open', t
+                    ps.opens += 1
+                    pulse_fire(b.st, 100, 1, capB)
+            elif ps.sp == 'open' and t - ps.openT > SAFE2_OPEN_S:
+                ps.sp, ps.holdT, ps.rearm = 'A', t, True
+            if ps.sp == 'open':
+                TA = -0.02 * capA * math.tanh(a.w / 0.3)
+                TB = -0.02 * capB * math.tanh(b.w / 0.3)
+            else:
+                def amp(cap):
+                    return (p['click'] / 100) * min(0.6 * cap, C.K_STABLE * sp / TAU)
+                AA, AB = amp(capA), amp(capB)
+                TA = -AA * math.sin(TAU * thA / sp) - C.settle_damp(AA * TAU / sp, a.w) * a.w
+                TB = -AB * math.sin(TAU * thB / sp) - C.settle_damp(AB * TAU / sp, b.w) * b.w
+            TA += pulse_torque(a.st)
+            TB += pulse_torque(b.st)
         else:
             ps.g = None
             ps.err = 0.0
             K0 = d2r(p['key'])
-            t = a.time
 
             def in_now(x):
                 return x >= KEY_IN * K0
@@ -1357,4 +1493,7 @@ class Pair:
     def snapshot(self):
         ps = self.ps
         return {'phase': ps.phase, 'inA': ps.inA, 'inB': ps.inB, 'tA': ps.tA, 'tB': ps.tB, 'dt': ps.dt, 'launches': ps.launches,
-                'fails': ps.fails, 'err': ps.err, 'failT': ps.failT, 'launchT': ps.launchT}
+                'fails': ps.fails, 'err': ps.err, 'failT': ps.failT, 'launchT': ps.launchT,
+                'free': ps.free, 'tug': ps.tug, 'rope': ps.rope, 'winsA': ps.winsA, 'winsB': ps.winsB,
+                'winner': ps.winner, 'wonT': ps.wonT, 'sp': ps.sp, 'holdT': ps.holdT, 'openT': ps.openT,
+                'opens': ps.opens, 'scrambles': ps.scrambles, 'iA': ps.iA, 'iB': ps.iB, 'rearm': ps.rearm}

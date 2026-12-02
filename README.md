@@ -51,6 +51,14 @@ With **exactly two** drives on the cable, the **Two knob demo** links them:
 - **Linked shaft:** turn either knob and the other follows. Set a ratio (a gearbox: one knob turns easily, the
   other pushes harder) or reverse it (meshed gears). A slip clutch limits the twist.
 - **Two-key launch:** both keys must be turned into their end stops within half a second of each other.
+- **Tug of war:** two people, one knob each, both turn clockwise to pull a rope. Drag it past the line to win.
+- **Remote surgery:** knob A is your hand, knob B the robot. B follows A and can touch a wall or a soft sponge
+  that A can't; you feel it through A. Add up to 200 ms delay to feel why remote surgery is hard.
+- **Two-person safe:** each knob is a 100-number dial with its own secret number, felt as a sharper click.
+  A dials and rests on its number first, then B dials its number while A holds still: OPEN.
+
+**Setting the start position:** press **UNLOCK BOTH TO SET ZERO**. Both knobs go limp (no torque at all); turn
+each one to where you want it, then press **LOCK BOTH HERE**.
 
 Knob A is drive 1, the first drive on the cable from the PC. Both knobs must be small, round and smooth, and
 everyone at the bench must be able to reach STOP or the mains switch. STOP, a fault or lost frames on either

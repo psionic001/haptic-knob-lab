@@ -725,6 +725,18 @@
       {
        "v": 1,
        "label": "Two-key launch"
+      },
+      {
+       "v": 2,
+       "label": "Tug of war"
+      },
+      {
+       "v": 3,
+       "label": "Remote surgery"
+      },
+      {
+       "v": 4,
+       "label": "Two-person safe"
       }
      ]
     },
@@ -768,7 +780,9 @@
      "def": 60,
      "unit": "%",
      "for": [
-      0
+      0,
+      2,
+      3
      ]
     },
     {
@@ -817,6 +831,97 @@
      "unit": "%",
      "for": [
       1
+     ]
+    },
+    {
+     "k": "line",
+     "label": "Win line",
+     "min": 30,
+     "max": 180,
+     "step": 5,
+     "def": 90,
+     "unit": "°",
+     "for": [
+      2
+     ]
+    },
+    {
+     "k": "delay",
+     "label": "Added delay",
+     "min": 0,
+     "max": 200,
+     "step": 5,
+     "def": 0,
+     "unit": " ms",
+     "for": [
+      3
+     ]
+    },
+    {
+     "k": "obst",
+     "label": "Obstacle at knob B",
+     "type": "choice",
+     "def": 0,
+     "for": [
+      3
+     ],
+     "options": [
+      {
+       "v": 0,
+       "label": "Hard wall"
+      },
+      {
+       "v": 1,
+       "label": "Soft sponge"
+      }
+     ]
+    },
+    {
+     "k": "wall",
+     "label": "Obstacle at",
+     "min": 15,
+     "max": 180,
+     "step": 5,
+     "def": 45,
+     "unit": "°",
+     "for": [
+      3
+     ]
+    },
+    {
+     "k": "nA",
+     "label": "Knob A number",
+     "min": 0,
+     "max": 99,
+     "step": 1,
+     "def": 30,
+     "unit": "",
+     "for": [
+      4
+     ]
+    },
+    {
+     "k": "nB",
+     "label": "Knob B number",
+     "min": 0,
+     "max": 99,
+     "step": 1,
+     "def": 70,
+     "unit": "",
+     "for": [
+      4
+     ]
+    },
+    {
+     "k": "click",
+     "label": "Click strength",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%",
+     "for": [
+      4
      ]
     }
    ]

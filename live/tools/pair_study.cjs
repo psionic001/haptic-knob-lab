@@ -206,5 +206,87 @@ console.log('Light grip, stiffness 10-100 %, ratios 1-8');
   check(worst === 0, 'no oscillation cut in any combination');
 }
 
+// ---- 10. (2 Dec) gearbox 8:1: a hand on B (psionic001: "too hard to turn the gear (B)")
+console.log('Gearbox 8:1, hand on B');
+{
+  for (const secs of [2, 1, 0.5]) {
+    const r = rig({ kind: 0, ratio: 8, reverse: 0, stiff: 60, slip: 60 });
+    r.run(0.2); r.turn(r.mB, 5, 0.1);
+    let peak = 0; const from = r.mB.theta; r.mB.hand.held = true;
+    r.run(secs, x => { r.mB.hand.target = from + d2r(90) * Math.min(1, x / secs); r.mB.hand.targetW = d2r(90) / secs; peak = Math.max(peak, Math.abs(r.mB.hand.torque)); });
+    check(peak < 0.25 && r.a.state === 'active', `B a quarter turn in ${secs} s: hand ${peak.toFixed(2)} N.m (was 0.40-0.75), A at ${Math.abs(toRpm(r.mA.w)).toFixed(0)} rpm, under the ${0.8 * r.a.tripRpm} rpm limit`);
+  }
+}
+
+// ---- 11. ZERO BOTH: unlock (no torque), turn each knob anywhere, lock: new zeros, no snap
+console.log('Zero both: unlock, set, lock');
+for (const kind of [0, 2, 3, 4]) {
+  const r = rig({ kind, ratio: 1, reverse: 0, stiff: 60, slip: 60, line: 90, delay: 0, obst: 0, wall: 45, nA: 30, nB: 70, click: 50 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1); r.letGo(r.mA); r.run(0.5);
+  r.pr.setFree(true);
+  r.turn(r.mA, 70, 0.6); r.turn(r.mB, -40, 0.6);
+  const maxT = Math.max(Math.abs(r.a.out), Math.abs(r.b.out));
+  r.letGo(r.mA); r.letGo(r.mB); r.run(0.5);
+  const a0 = r.mA.theta, b0 = r.mB.theta;
+  check(maxT < 0.005, `kind ${kind}: unlocked, both turn freely (A ${r2d(r.mA.theta).toFixed(0)}, B ${r2d(r.mB.theta).toFixed(0)} deg, torque ${maxT.toFixed(3)})`);
+  r.pr.setZero(); r.run(1.0);
+  const jump = Math.max(Math.abs(r2d(r.mA.theta - a0)), Math.abs(r2d(r.mB.theta - b0)));
+  check(!r.pr.ps.free && jump < 3 && Math.abs(r2d(r.a.theta - r.a.zero)) < 3 && Math.abs(r2d(r.b.theta - r.b.zero)) < 3,
+        `kind ${kind}: locked at the new zero without a snap (moved ${jump.toFixed(1)} deg)`);
+  if (kind === 0) {
+    r.turn(r.mA, 90, 1.0); r.letGo(r.mA); r.run(1.0);
+    check(Math.abs(r2d((r.b.theta - r.b.zero) - (r.a.theta - r.a.zero))) < 12, 'kind 0: linked again from the new zeros');
+  }
+}
+
+// ---- 12. Tug of war
+console.log('Tug of war');
+{
+  const r = rig({ kind: 2, stiff: 70, line: 60 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1);
+  r.turn(r.mA, 130, 1.5); r.run(0.2);
+  check(r.pr.ps.winsA === 1, `A pulls B past the line: A wins (rope ${r2d(r.pr.ps.rope).toFixed(0)} deg, wins ${r.pr.ps.winsA}:${r.pr.ps.winsB})`);
+  r.letGo(r.mA); r.run(2.0);
+  check(r.pr.ps.tug === 'play' && r.log.cuts === 0, 'next round starts by itself');
+  r.hold(r.mA); r.turn(r.mB, 90, 1.0); r.run(0.3);
+  check(Math.abs(r.a.out) > 0.05, `B pulls: A feels it (${r.a.out.toFixed(2)} N.m)`);
+}
+
+// ---- 13. Remote surgery: the wall is felt at A; delay makes it shaky but never runs away
+console.log('Remote surgery');
+for (const delay of [0, 50, 200]) for (const obst of [0, 1]) {
+  const r = rig({ kind: 3, stiff: 60, delay, obst, wall: 40 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1);
+  r.turn(r.mA, 30, 0.6); r.run(0.5);
+  const free = Math.abs(r.mA.hand.torque);
+  r.turn(r.mA, 50, 1.0); r.run(0.6);
+  const into = Math.abs(r.mA.hand.torque), bDeg = r2d(r.mB.theta);
+  r.letGo(r.mA); r.run(2.0);
+  const ok = into > free + 0.05 && bDeg < (obst ? 80 : 50) && r.log.maxRpmB < 0.8 * r.a.tripRpm + 1;
+  check(ok, `delay ${delay} ms, ${obst ? 'sponge' : 'wall'}: A feels it (${free.toFixed(2)} -> ${into.toFixed(2)} N.m), B stops at ${bDeg.toFixed(0)} deg, B max ${r.log.maxRpmB.toFixed(0)} rpm, cuts ${r.log.cuts}`);
+}
+
+// ---- 14. Two-person safe
+console.log('Two-person safe');
+{
+  const sp = 3.6;                                              // degrees per number
+  const r = rig({ kind: 4, nA: 30, nB: 70, click: 50 });
+  r.run(0.2); r.turn(r.mA, 2, 0.05); r.letGo(r.mA); r.run(0.3);
+  r.turn(r.mB, 70 * sp, 1.5); r.letGo(r.mB); r.run(1.0);
+  check(r.pr.ps.sp === 'A', 'B first does nothing (A goes first)');
+  r.turn(r.mA, 30 * sp + 1.2 - r2d(r.mA.theta), 1.2); r.letGo(r.mA); r.run(1.0);   // a simulated hand stops ~1 deg short
+  check(r.pr.ps.sp === 'B', `A rests on its number: on to B (A at ${(r2d(r.mA.theta) / sp).toFixed(1)})`);
+  r.turn(r.mB, -10, 0.3); r.turn(r.mB, 70 * sp + 1.2 - r2d(r.mB.hand.target), 0.4); r.letGo(r.mB); r.run(1.0);
+  check(r.pr.ps.sp === 'open' && r.pr.ps.opens === 1, `B back on its number while A holds: OPEN (B at ${(r2d(r.mB.theta) / sp).toFixed(1)})`);
+  r.run(5.5);
+  check(r.pr.ps.sp === 'A' && r.pr.ps.opens === 1, 'locks again after 5 s, and stays locked with both still on their numbers');
+  r.turn(r.mA, 20, 0.5); r.letGo(r.mA); r.run(0.5);
+  check(r.pr.ps.sp === 'A', 'A moved off its number: B can not open it');
+  r.turn(r.mA, -20, 0.5); r.letGo(r.mA); r.run(1.0);
+  const before = r.pr.ps.scrambles;
+  r.turn(r.mA, 15, 0.4); r.letGo(r.mA); r.run(0.5);
+  check(r.pr.ps.scrambles > before || r.pr.ps.sp === 'A', `A moving off its number before B: start again (${r.pr.ps.sp}, scrambles ${r.pr.ps.scrambles})`);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

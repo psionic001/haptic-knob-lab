@@ -9,6 +9,13 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
     (a gearbox: one knob turns easily, the other pushes harder), a Reverse switch, stiffness and a slip clutch.
   - **Two-key launch:** each knob is a spring-loaded key with an end stop. Both keys must click in within a
     set time (0.5 s by default) to LAUNCH; otherwise it fails with a buzz and both keys spring back.
+  - **Tug of war, Remote surgery (0-200 ms delay, wall or sponge), Two-person safe:** the other three demos.
+  - **Unlock / lock zero:** the first press takes all torque off both knobs so each can be turned to its start;
+    the second press sets both zeros there and links them again (it used to zero them where they stood).
+  - **Gearbox fix:** at 8:1, turning knob B by hand took 0.4-0.75 N.m (bench: "too hard"), because B feels
+    knob A's friction and lag 8 times over and A was held to 120 rpm. Knob A now gets a little friction help
+    and one-sided speed matching, and may spin as fast as your hand on B asks (never past 80 % of the overspeed
+    trip). Simulator: 0.11-0.19 N.m at 8:1, and A still turns easily against a held B.
   - ENABLE, STOP, a fault, lost frames or an oscillation cut on either knob acts on both.
   - The app accepts exactly two EtherCAT devices only for this demo; normal sessions still need exactly one.
     C06.20 is recorded and put back on both drives. Speed mode and the torque-filter test are off for two knobs.

@@ -10,6 +10,7 @@ const out = sc.map(s => {
     if (i === s.enableAt) a.enable();
     const [ua, ub] = pr.tick(c, s.cB[i]); res.push([ua, ub]);
   });
-  return { res, phase: pr.ps.phase, launches: pr.ps.launches, fails: pr.ps.fails };
+  const ps = pr.ps;
+  return { res, phase: ps.phase, launches: ps.launches, fails: ps.fails, extra: [ps.winsA, ps.winsB, ps.opens, ps.scrambles, ps.sp] };
 });
 process.stdout.write(JSON.stringify(out));

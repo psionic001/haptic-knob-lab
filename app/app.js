@@ -155,8 +155,22 @@ function setFold(btn, open) {
     const acts = $('modeActions'); acts.innerHTML = '';
     if (m.actions && m.actions.includes('set')) {
       const b = document.createElement('button'); b.className = 'btn btn-set';
-      b.textContent = m.id === 'pair' ? (pv.kind === 1 ? 'SET BOTH KEYS\' REST HERE' : 'ZERO BOTH KNOBS') : 'SET ZERO HERE';
-      b.onclick = () => { if (m.id === 'pair') pair.setZero(); else ctl.setZero(); bridge.send({ cmd: 'zero' }); flash('Zero set'); };
+      b.textContent = 'SET ZERO HERE';
+      if (m.id === 'pair') {
+        // v0.4.0 (psionic001, 2 Dec: "Zero both knobs needs to unlock both and allow turning to the set position,
+        // then press to lock/sync them again"). First press: no torque on either knob. Second press: both zeros
+        // where the knobs are now, linked again. The label follows the state (see pairZeroLabel).
+        b.id = 'pairZeroBtn'; b.textContent = pairZeroLabel();
+        b.onclick = () => {
+          if (!pair.ps.free) {
+            pair.setFree(true); bridge.send({ cmd: 'pairFree', on: true });
+            flash('Unlocked: turn both knobs to their start, then press LOCK BOTH HERE');
+          } else {
+            pair.setZero(); bridge.send({ cmd: 'zero' }); flash('Locked: zero set on both knobs');
+          }
+          b.textContent = pairZeroLabel();
+        };
+      } else b.onclick = () => { ctl.setZero(); bridge.send({ cmd: 'zero' }); flash('Zero set'); };
       acts.appendChild(b);
     }
     if (m.actions && m.actions.includes('newNut')) {
@@ -822,6 +836,11 @@ function setFold(btn, open) {
   }
 
   // ---------------- v0.4.0 Two knob demo: two dials ----------------
+  function pairZeroLabel() {
+    const keys = ctl.params.pair.kind === 1;
+    return pair.ps.free ? (keys ? '🔒 LOCK BOTH KEYS HERE' : '🔒 LOCK BOTH HERE')
+                        : (keys ? '🔓 UNLOCK KEYS TO SET REST' : '🔓 UNLOCK BOTH TO SET ZERO');
+  }
   const pairMsg = { fails: 0, launches: 0, failAt: -1e9, launchAt: -1e9, failTxt: '' };
   function drawPair(g, w, h) {
     const p = ctl.params.pair, ps = pair.ps, keys = p.kind === 1;
@@ -834,6 +853,10 @@ function setFold(btn, open) {
     }
     if (ps.launches > pairMsg.launches) pairMsg.launchAt = now;
     pairMsg.fails = ps.fails; pairMsg.launches = ps.launches;
+    const zb = document.getElementById('pairZeroBtn');
+    if (zb && zb.textContent !== pairZeroLabel()) zb.textContent = pairZeroLabel();
+    const kind = p.kind, SP = 3.6;
+    const names = kind === 2 ? ['PLAYER A', 'PLAYER B'] : kind === 3 ? ['A · YOUR HAND', 'B · THE ROBOT'] : ['KNOB A', 'KNOB B'];
     const knobs = [[ctl, w * 0.27, 'A', COL.teal, 0], [ctl2, w * 0.73, 'B', COL.violet, 1]];
     for (const [c, cx, name, col, k] of knobs) {
       const rel = c.theta - c.zero, cap = Math.max(c.capNm(), 1e-6);
@@ -848,6 +871,13 @@ function setFold(btn, open) {
         g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
       }
       const band = R - 22;
+      if (kind === 3 && k === 1) {                 // the obstacle only the robot can touch
+        const W = d2r(p.wall);
+        g.lineWidth = 10; g.lineCap = 'butt';
+        g.strokeStyle = p.obst ? 'rgba(245,158,11,.55)' : 'rgba(239,68,68,.75)'; arc(g, cx, cy, band, W, W + d2r(50)); g.stroke();
+        g.fillStyle = COL.dim; g.font = '600 11px Segoe UI'; g.textAlign = 'center';
+        const [lx, ly] = P(cx, cy, band - 20, W + d2r(25)); g.fillText(p.obst ? 'sponge' : 'wall', lx, ly);
+      }
       if (keys) {                                  // the key's travel, click-in zone and stops
         const K0 = d2r(p.key);
         g.lineWidth = 10; g.lineCap = 'butt';
@@ -895,16 +925,51 @@ function setFold(btn, open) {
       g.textAlign = 'center'; g.textBaseline = 'middle';
       const deg = r2d(rel);
       g.fillStyle = COL.text; g.font = `700 ${Math.round(kr * 0.32)}px Segoe UI`;
-      g.fillText((deg >= 0 ? '+' : '') + deg.toFixed(0) + '°', cx, cy - kr * 0.05);
+      if (kind === 4) {                            // two-person safe: the number the dial is on
+        const n = ((Math.round(deg / SP) % 100) + 100) % 100;
+        g.fillText(String(n).padStart(2, '0'), cx, cy - kr * 0.05);
+      } else g.fillText((deg >= 0 ? '+' : '') + deg.toFixed(0) + '°', cx, cy - kr * 0.05);
       g.fillStyle = heatSmooth(f); g.font = `700 ${Math.round(kr * 0.17)}px Segoe UI`;
       g.fillText((Math.abs(T) < 0.0005 ? 0 : T).toFixed(2) + ' N·m', cx, cy + kr * 0.32);
       g.fillStyle = col; g.font = '800 15px Segoe UI';
-      g.fillText('KNOB ' + name + (k === 0 ? '' : ''), cx, cy + R + 22);
+      g.fillText(names[k], cx, cy + R + 22);
     }
     // middle: how the two are linked, or the launch console
     const mx = w / 2;
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    if (!keys) {
+    const both = ctl.state === 'active' && ctl2.state === 'active';
+    const centre = (big, small, colr, extra) => {
+      g.fillStyle = colr; g.font = `800 ${Math.round(Math.min(26, w * 0.032))}px Segoe UI`;
+      g.fillText(big, mx, cy - 12);
+      g.fillStyle = COL.dim; g.font = '600 12px Segoe UI'; g.fillText(small, mx, cy + 12);
+      if (extra) g.fillText(extra, mx, cy + 32);
+    };
+    if (ps.free) {
+      centre('UNLOCKED', 'set both knobs, then', COL.amber, 'press LOCK BOTH HERE');
+    } else if (kind === 2) {                       // tug of war: the rope
+      const L = Math.max(1, p.line), x = clamp(r2d(ps.rope || 0) / L, -1.2, 1.2), bw = Math.min(170, w * 0.2);
+      let big = 'PULL!', small = 'Both turn clockwise', colr = COL.teal;
+      if (!both) { big = '—'; small = ctl.state === 'disabled' ? 'Press ENABLE' : 'Turn a knob to start'; colr = COL.dim; }
+      else if (ps.tug === 'won') { big = (ps.winner === 'A' ? 'PLAYER A' : 'PLAYER B') + ' WINS'; small = 'next round in a moment'; colr = COL.green; }
+      g.fillStyle = colr; g.font = `800 ${Math.round(Math.min(24, w * 0.03))}px Segoe UI`; g.fillText(big, mx, cy - 34);
+      g.fillStyle = '#22304f'; g.fillRect(mx - bw / 2, cy - 6, bw, 8);
+      g.fillStyle = COL.red; g.fillRect(mx - bw / 2 - 2, cy - 12, 3, 20); g.fillRect(mx + bw / 2 - 1, cy - 12, 3, 20);
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(mx - x * bw / 2, cy - 2, 7, 0, TAU); g.fill();
+      g.fillStyle = COL.dim; g.font = '600 12px Segoe UI';
+      g.fillText(small, mx, cy + 22);
+      g.fillText(`A ${ps.winsA || 0} : ${ps.winsB || 0} B`, mx, cy + 42);
+    } else if (kind === 3) {                       // remote surgery
+      const tw = r2d(ps.err || 0);
+      centre(`${p.delay} ms delay`, p.delay ? 'each side sees the other late' : 'try 100-200 ms', p.delay > 60 ? COL.amber : COL.teal,
+             `stretch ${tw.toFixed(0)}°`);
+    } else if (kind === 4) {                       // two-person safe
+      let big = 'A FIRST', small = 'A: find your number, rest there', colr = COL.teal;
+      if (!both) { big = '—'; small = ctl.state === 'disabled' ? 'Press ENABLE' : 'Turn a knob to start'; colr = COL.dim; }
+      else if (ps.sp === 'open') { big = 'OPEN!'; small = 'Locks again in a few seconds'; colr = COL.green; }
+      else if (ps.rearm) { big = 'LOCKED'; small = 'turn A off its number'; colr = COL.amber; }
+      else if (ps.sp === 'B') { big = 'NOW B'; small = 'B: find yours. A: hold still!'; colr = COL.amber; }
+      centre(big, small, colr, `opened ${ps.opens || 0} · scrambled ${ps.scrambles || 0}`);
+    } else if (!keys) {
       g.fillStyle = COL.text; g.font = '800 20px Segoe UI';
       g.fillText(`${p.ratio} : 1`, mx, cy - 26);
       g.fillStyle = COL.dim; g.font = '600 12px Segoe UI';
@@ -915,7 +980,6 @@ function setFold(btn, open) {
       g.fillStyle = fr > 0.97 ? COL.red : heatSmooth(fr); g.fillRect(mx - 30, cy + 30, 60 * fr, 6);
       if (fr > 0.97) { g.fillStyle = COL.red; g.font = '700 11px Segoe UI'; g.fillText('slipping', mx, cy + 48); }
     } else {
-      const both = ctl.state === 'active' && ctl2.state === 'active';
       let big = 'READY', small = 'Turn both keys together', colr = COL.teal;
       if (!both) { big = '—'; small = ctl.state === 'disabled' ? 'Press ENABLE' : 'Turn a key to arm'; colr = COL.dim; }
       else if (ps.phase === 'launch' || now - pairMsg.launchAt < 2500) { big = 'LAUNCH!'; small = `keys ${ps.dt.toFixed(2)} s apart`; colr = COL.green; }
