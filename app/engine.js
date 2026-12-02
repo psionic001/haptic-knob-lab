@@ -241,6 +241,22 @@ const HK = (() => {
         { k: 'n3', label: '3rd number (right)', min: 0, max: 99, step: 1, def: 10, unit: '' },
         { k: 'click', label: 'Click strength', min: 0, max: 100, step: 1, def: 50, unit: '%' }],
       actions: ['lock'] },
+    // v0.4.0 (psionic001, 2 Dec): two knobs, one feel. Needs exactly two drives on the cable (live) or runs as two
+    // virtual knobs (simulator). Both knobs use this mode together; the Pair class below links them.
+    { id: 'pair', name: 'Two knob demo', sub: 'Two knobs, one feel',
+      desc: 'Linked shaft: turn either knob and the other follows; hold one and the other feels held. Reversed turns the second knob the other way, like meshed gears. A gear ratio makes knob A turn easily while knob B pushes that many times harder. Two-key launch: both keys must click into their end stop within the time window, or the launch fails.',
+      params: [
+        { k: 'kind', label: 'Demo', type: 'choice', def: 0,
+          options: [{ v: 0, label: 'Linked shaft' }, { v: 1, label: 'Two-key launch' }] },
+        { k: 'ratio', label: 'Gear ratio (A turns per B turn)', min: 1, max: 8, step: 1, def: 1, unit: ' : 1', for: [0] },
+        { k: 'reverse', label: 'Direction', type: 'choice', def: 0, for: [0],
+          options: [{ v: 0, label: 'Same way' }, { v: 1, label: 'Reversed' }] },
+        { k: 'stiff', label: 'Link stiffness', min: 10, max: 100, step: 1, def: 60, unit: '%', for: [0] },
+        { k: 'slip', label: 'Slips after', min: 5, max: 90, step: 1, def: 60, unit: '°', for: [0] },
+        { k: 'key', label: 'Key turn', min: 45, max: 120, step: 5, def: 90, unit: '°', for: [1] },
+        { k: 'window', label: 'Turn both within', min: 0.1, max: 2, step: 0.1, def: 0.5, unit: ' s', for: [1] },
+        { k: 'spring', label: 'Key spring', min: 10, max: 100, step: 1, def: 40, unit: '%', for: [1] }],
+      actions: ['set'] },
   ];
   const MODE_BY_ID = Object.fromEntries(MODES.map(m => [m.id, m]));
 
@@ -776,8 +792,154 @@ const HK = (() => {
         if (st) { safeStep(st, p, th / sp, cap); T += pulseTorque(st); }
         break;
       }
+
+      case 'pair':
+        // v0.4.0: the torque comes from the Pair class (it needs both knobs). Curves: nothing to draw.
+        T = st ? (st.pairT || 0) : 0;
+        break;
     }
     return { T, limited };
+  }
+
+  // ---------------------------------------------------------------------------
+  // v0.4.0 Two knob demo (psionic001, 2 Dec 2026). Two Controllers, one per knob, each keeping every one of
+  // its own safety rules (touch gate, ramp, speed governor, overspeed, oscillation cut, cap). The Pair sets
+  // the 'pair' torque of each from both knobs, and ties their states together:
+  //   - ENABLE on one enables both; any stop (or fault) on one stops both;
+  //   - turning EITHER knob 1 degree arms both (in a linked demo the other knob is meant to move);
+  //   - a torque cut (oscillation) on one cuts both.
+  // Linked shaft: a virtual spring + damper between angle B and g x angle A, g = +-1/ratio. B gets the force,
+  // A gets g times it (power in = power out), so at 4:1 A turns easily and B pushes 4x harder. The spring
+  // slips (like a clutch) past 'Slips after', so a held knob never winds up a big stored twist. While the
+  // pair is not active the offset tracks the knobs, so arming never snaps either knob to the other.
+  // Two-key launch: each knob is a spring-loaded key with an end stop at 'Key turn'; it clicks into the
+  // stop near the end. Both in within 'Turn both within' = LAUNCH; one alone for longer = FAIL (buzz, both
+  // keys pushed back). Turn both back to start again.
+  const PAIR_KMAX = 1.2;              // N.m/rad at knob B at 100 % stiffness. Two delayed motors pushing the
+                                      // DIFFERENCE between the knobs: 2-3 rang in the simulator (pair_study sweep,
+                                      // 2 Dec); 1.2 with 0.2 x C_STABLE damping stays quiet at 4, 5 and 6 ms delay
+  const PAIR_DFRAC = 0.2;
+  const KEY_IN = 0.85, KEY_OUT = 0.6, KEY_RESET = 0.3;    // fractions of the key turn
+  const KEY_MIN_NM = 0.06;            // the bench knob sticks below ~0.045 N.m (SimMotor.F_STATIC)
+  const KEY_BACK_DEG = 3;            // the key's back stop, degrees below rest
+  const FAIL_S = 0.4, FAIL_HZ = 60;   // failure buzz
+  const en = s => s === 'waiting' || s === 'active';
+
+  function keyTorque(x, w, p, cap, held, failed) {
+    const K0 = d2r(p.key), xin = KEY_IN * K0;
+    const base = (p.spring / 100) * 0.6 * cap;
+    let T;
+    if (held && !failed) T = 0.3 * base;                                  // clicked in: pulled into the stop
+    else {                                                                // spring back to rest; never weaker
+      const want = base * (failed ? 1 : (0.35 + 0.65 * clamp(x / xin, 0, 1)));   // than the motor's
+      T = -Math.min(0.9 * cap, Math.max(KEY_MIN_NM, want));              // stiction, or a key sticks at a low cap
+    }
+    if (x > K0) T -= C.K_STABLE * (x - K0);                              // end stop
+    const back = -d2r(KEY_BACK_DEG);
+    if (x < back) T += C.K_STABLE * (back - x);                          // back stop
+    T -= 0.3 * C.C_STABLE * w;                                           // a little settle
+    return clamp(T, -cap, cap);
+  }
+
+  class Pair {
+    constructor(a, b) {
+      this.a = a; this.b = b;
+      this.ps = { off: 0, phase: 'reset', inA: false, inB: false, tA: 0, tB: 0, failT: -99, launchT: -99,
+                  dt: 0, launches: 0, fails: 0, buzz: 0, g: null, err: 0 };
+      this.prevA = a.state; this.prevB = b.state;
+    }
+    // Settings come from knob A's controller (one Safety panel, one set of sliders).
+    copySettings() {
+      const a = this.a, b = this.b;
+      b.capUnlocked = a.capUnlocked; b.capPct = a.capPct; b.tripRpm = a.tripRpm; b.selfRpm = a.selfRpm;
+      b.params.pair = a.params.pair;
+      if (b.mode !== a.mode) b.setMode(a.mode);
+    }
+    setZero() { this.a.setZero(); this.b.setZero(); this.ps.off = 0; this.ps.phase = 'reset'; }
+    _sync() {
+      const a = this.a, b = this.b;
+      for (const [x, y, px, nx] of [[a, b, this.prevA, 'A'], [b, a, this.prevB, 'B']]) {
+        if (!en(px) && en(x.state) && !en(y.state)) y.enable();
+        if (en(px) && !en(x.state) && en(y.state)) y.stop(x.stopReason ? 'Knob ' + nx + ': ' + x.stopReason : '');
+      }
+      this.prevA = a.state; this.prevB = b.state;
+    }
+    /** One 1 kHz cycle for both knobs. Returns [unitsA, unitsB]. */
+    tick(countsA, countsB) {
+      const a = this.a, b = this.b, ps = this.ps, p = a.params.pair;
+      this.copySettings();
+      this._sync();
+      const cpr = C.COUNTS_PER_REV;
+      const thA = a.prevTheta === null ? 0 : countsA * TAU / cpr - a.zero;
+      const thB = b.prevTheta === null ? 0 : countsB * TAU / cpr - b.zero;
+      const capA = a.capNm(), capB = b.capNm();
+      const live = a.state === 'active' && b.state === 'active';
+      let TA = 0, TB = 0;
+      if (p.kind === 0) {
+        const g = (p.reverse ? -1 : 1) / Math.max(1, p.ratio);
+        // No snap when it arms, nor when the ratio, direction or effect changes mid-turn: re-anchor
+        // the link so the twist already held (if any) is kept.
+        if (!live || ps.g !== g) ps.off = thB - g * thA - (live && ps.g !== null ? (ps.err || 0) : 0);
+        ps.g = live ? g : null;
+        let e = thB - g * thA - ps.off;
+        const slip = d2r(p.slip);
+        if (e > slip) { ps.off += e - slip; e = slip; } else if (e < -slip) { ps.off += e + slip; e = -slip; }
+        const K = PAIR_KMAX * p.stiff / 100;
+        const D = PAIR_DFRAC * C.C_STABLE;
+        TB = clamp(-(K * e + D * (b.w - g * a.w)), -capB, capB);
+        TA = clamp(-g * TB, -capA, capA);
+        ps.err = e;
+      } else {
+        ps.g = null; ps.err = 0;
+        const K0 = d2r(p.key), t = a.time;
+        const inNow = x => x >= KEY_IN * K0, outNow = x => x < KEY_OUT * K0;
+        if (!live) { ps.phase = 'reset'; ps.inA = ps.inB = false; }
+        else {
+          if (ps.phase === 'reset' && thA < KEY_RESET * K0 && thB < KEY_RESET * K0) ps.phase = 'ready';
+          if (ps.phase === 'ready') {
+            if (!ps.inA && inNow(thA)) { ps.inA = true; ps.tA = t; pulseFire(a.st, 70, 1, capA); }
+            if (!ps.inB && inNow(thB)) { ps.inB = true; ps.tB = t; pulseFire(b.st, 70, 1, capB); }
+            if (ps.inA && outNow(thA)) ps.inA = false;
+            if (ps.inB && outNow(thB)) ps.inB = false;
+            if (ps.inA && ps.inB) {
+              ps.dt = Math.abs(ps.tA - ps.tB);
+              if (ps.dt <= p.window + 1e-9) { ps.phase = 'launch'; ps.launchT = t; ps.launches++; }
+              else { ps.phase = 'fail'; ps.failT = t; ps.fails++; }
+            } else if ((ps.inA && t - ps.tA > p.window) || (ps.inB && t - ps.tB > p.window)) {
+              ps.dt = -1; ps.phase = 'fail'; ps.failT = t; ps.fails++;
+            }
+          } else if (ps.phase === 'launch') {
+            if (outNow(thA) || outNow(thB)) { ps.phase = 'reset'; ps.inA = ps.inB = false; }
+          } else if (ps.phase === 'fail') {
+            ps.inA = ps.inB = false;
+            if (t - ps.failT > FAIL_S) ps.phase = 'reset';
+          }
+        }
+        const failed = ps.phase === 'fail' || ps.phase === 'reset';
+        const heldA = ps.inA || ps.phase === 'launch', heldB = ps.inB || ps.phase === 'launch';
+        TA = keyTorque(thA, a.w, p, capA, heldA, failed);
+        TB = keyTorque(thB, b.w, p, capB, heldB, failed);
+        const buzz = ps.phase === 'fail' ? 0.15 * Math.sin(TAU * FAIL_HZ * (t - ps.failT)) : 0;
+        TA += buzz * capA + pulseTorque(a.st); TB += buzz * capB + pulseTorque(b.st);
+      }
+      a.st.pairT = TA; b.st.pairT = TB;
+      const uA = a.tick(countsA), uB = b.tick(countsB);
+      // Arm both on a touch of either; cut both if either is cut.
+      if (a.state === 'active' && b.state === 'waiting') this._couple(a, b);
+      else if (b.state === 'active' && a.state === 'waiting') this._couple(b, a);
+      this._sync();
+      return [uA, uB];
+    }
+    _couple(on, off) {
+      if (off.time < off.armBlockUntil || off.spinBlock || off.st.crash) {
+        // the waiting knob was just cut (oscillation) or is blocked: cut the other one too
+        on.state = 'waiting'; on.ramp = 0; on.armBlockUntil = on.time + 0.6;
+        on.notice = off.notice || 'The other knob stopped: torque cut. Turn a knob to resume.';
+        on.noticeUntil = on.time + 6;
+      } else {
+        off.state = 'active'; off.ramp = 0; off.touchRef = off.theta;
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1046,6 +1208,6 @@ const HK = (() => {
   SimMotor.F_KINETIC = 0.03;
 
 
-  return { springFullDeg, C, MODES, MODE_BY_ID, SING_PARAMS, SING_MODES, Controller, SimMotor, modeTorque,
+  return { springFullDeg, C, MODES, MODE_BY_ID, SING_PARAMS, SING_MODES, Controller, SimMotor, Pair, modeTorque,
            clamp, lerp, d2r, r2d, toRpm, fromRpm, TAU, hash, droneBody };
 })();

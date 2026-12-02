@@ -707,6 +707,119 @@
      "unit": "%"
     }
    ]
+  },
+  {
+   "id": "pair",
+   "name": "Two knob demo",
+   "params": [
+    {
+     "k": "kind",
+     "label": "Demo",
+     "type": "choice",
+     "def": 0,
+     "options": [
+      {
+       "v": 0,
+       "label": "Linked shaft"
+      },
+      {
+       "v": 1,
+       "label": "Two-key launch"
+      }
+     ]
+    },
+    {
+     "k": "ratio",
+     "label": "Gear ratio (A turns per B turn)",
+     "min": 1,
+     "max": 8,
+     "step": 1,
+     "def": 1,
+     "unit": " : 1",
+     "for": [
+      0
+     ]
+    },
+    {
+     "k": "reverse",
+     "label": "Direction",
+     "type": "choice",
+     "def": 0,
+     "for": [
+      0
+     ],
+     "options": [
+      {
+       "v": 0,
+       "label": "Same way"
+      },
+      {
+       "v": 1,
+       "label": "Reversed"
+      }
+     ]
+    },
+    {
+     "k": "stiff",
+     "label": "Link stiffness",
+     "min": 10,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%",
+     "for": [
+      0
+     ]
+    },
+    {
+     "k": "slip",
+     "label": "Slips after",
+     "min": 5,
+     "max": 90,
+     "step": 1,
+     "def": 60,
+     "unit": "°",
+     "for": [
+      0
+     ]
+    },
+    {
+     "k": "key",
+     "label": "Key turn",
+     "min": 45,
+     "max": 120,
+     "step": 5,
+     "def": 90,
+     "unit": "°",
+     "for": [
+      1
+     ]
+    },
+    {
+     "k": "window",
+     "label": "Turn both within",
+     "min": 0.1,
+     "max": 2,
+     "step": 0.1,
+     "def": 0.5,
+     "unit": " s",
+     "for": [
+      1
+     ]
+    },
+    {
+     "k": "spring",
+     "label": "Key spring",
+     "min": 10,
+     "max": 100,
+     "step": 1,
+     "def": 40,
+     "unit": "%",
+     "for": [
+      1
+     ]
+    }
+   ]
   }
  ],
  "singParams": [

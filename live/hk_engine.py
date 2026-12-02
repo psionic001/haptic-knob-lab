@@ -206,6 +206,7 @@ class State:
         self.safeNum = 0
         self.safeVis = 0
         self.safeVisU = None
+        self.pairT = 0.0          # v0.4.0 Two knob demo torque, set by Pair
 
 
 def pulse_fire(st, sharp, direction, cap):
@@ -760,6 +761,9 @@ def mode_torque(C, mid, p, th, w, a, cap, st):
             if st is not None:
                 safe_step(st, p, th / sp, cap)
                 T += pulse_torque(st)
+    elif mid == 'pair':
+        # v0.4.0: the torque comes from Pair (it needs both knobs)
+        T = (st.pairT or 0.0) if st is not None else 0.0
     return T, limited
 
 
@@ -1163,3 +1167,194 @@ class SimMotor:
 
     def counts(self):
         return _js_round(self.theta / TAU * self.C.COUNTS_PER_REV)
+
+
+# =============================================================================================
+# v0.4.0 Two knob demo: port of Pair in engine.js (see the comments there). Must stay in step with it.
+PAIR_KMAX = 1.2
+PAIR_DFRAC = 0.2
+KEY_IN, KEY_OUT, KEY_RESET = 0.85, 0.6, 0.3
+KEY_MIN_NM = 0.06                  # the bench knob sticks below ~0.045 N.m
+KEY_BACK_DEG = 3
+FAIL_S, FAIL_HZ = 0.4, 60
+
+
+def _en(s):
+    return s in ('waiting', 'active')
+
+
+def key_torque(C, x, w, p, cap, held, failed):
+    K0 = d2r(p['key'])
+    xin = KEY_IN * K0
+    base = (p['spring'] / 100) * 0.6 * cap
+    if held and not failed:
+        T = 0.3 * base
+    else:
+        want = base * (1.0 if failed else (0.35 + 0.65 * clamp(x / xin, 0, 1)))
+        T = -min(0.9 * cap, max(KEY_MIN_NM, want))     # never weaker than stiction (see engine.js)
+    if x > K0:
+        T -= C.K_STABLE * (x - K0)
+    back = -d2r(KEY_BACK_DEG)
+    if x < back:
+        T += C.K_STABLE * (back - x)
+    T -= 0.3 * C.C_STABLE * w
+    return clamp(T, -cap, cap)
+
+
+class PairState:
+    def __init__(self):
+        self.off = 0.0
+        self.phase = 'reset'
+        self.inA = False
+        self.inB = False
+        self.tA = 0.0
+        self.tB = 0.0
+        self.failT = -99.0
+        self.launchT = -99.0
+        self.dt = 0.0
+        self.launches = 0
+        self.fails = 0
+        self.err = 0.0
+        self.g = None
+
+
+class Pair:
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+        self.ps = PairState()
+        self.prevA, self.prevB = a.state, b.state
+
+    def copy_settings(self):
+        a, b = self.a, self.b
+        b.capUnlocked, b.capPct, b.tripRpm, b.selfRpm = a.capUnlocked, a.capPct, a.tripRpm, a.selfRpm
+        b.params['pair'] = a.params['pair']
+        if b.mode != a.mode:
+            b.set_mode(a.mode)
+
+    def set_zero(self):
+        self.a.set_zero()
+        self.b.set_zero()
+        self.ps.off = 0.0
+        self.ps.phase = 'reset'
+
+    def _sync(self):
+        a, b = self.a, self.b
+        for x, y, px, nx in ((a, b, self.prevA, 'A'), (b, a, self.prevB, 'B')):
+            if not _en(px) and _en(x.state) and not _en(y.state):
+                y.enable()
+            if _en(px) and not _en(x.state) and _en(y.state):
+                y.stop(('Knob %s: %s' % (nx, x.stopReason)) if x.stopReason else '')
+        self.prevA, self.prevB = a.state, b.state
+
+    def tick(self, counts_a, counts_b):
+        a, b, ps = self.a, self.b, self.ps
+        p = a.params['pair']
+        self.copy_settings()
+        self._sync()
+        cpr = a.C.COUNTS_PER_REV
+        thA = 0.0 if a.prevTheta is None else counts_a * TAU / cpr - a.zero
+        thB = 0.0 if b.prevTheta is None else counts_b * TAU / cpr - b.zero
+        capA, capB = a.cap_nm(), b.cap_nm()
+        live = a.state == 'active' and b.state == 'active'
+        C = a.C
+        if p['kind'] == 0:
+            g = (-1 if p['reverse'] else 1) / max(1, p['ratio'])
+            # no snap on arming, nor when ratio/direction/effect changes mid-turn (see engine.js)
+            if not live or ps.g != g:
+                ps.off = thB - g * thA - (ps.err if (live and ps.g is not None) else 0.0)
+            ps.g = g if live else None
+            e = thB - g * thA - ps.off
+            slip = d2r(p['slip'])
+            if e > slip:
+                ps.off += e - slip
+                e = slip
+            elif e < -slip:
+                ps.off += e + slip
+                e = -slip
+            K = PAIR_KMAX * p['stiff'] / 100
+            D = PAIR_DFRAC * C.C_STABLE
+            TB = clamp(-(K * e + D * (b.w - g * a.w)), -capB, capB)
+            TA = clamp(-g * TB, -capA, capA)
+            ps.err = e
+        else:
+            ps.g = None
+            ps.err = 0.0
+            K0 = d2r(p['key'])
+            t = a.time
+
+            def in_now(x):
+                return x >= KEY_IN * K0
+
+            def out_now(x):
+                return x < KEY_OUT * K0
+            if not live:
+                ps.phase = 'reset'
+                ps.inA = ps.inB = False
+            else:
+                if ps.phase == 'reset' and thA < KEY_RESET * K0 and thB < KEY_RESET * K0:
+                    ps.phase = 'ready'
+                if ps.phase == 'ready':
+                    if not ps.inA and in_now(thA):
+                        ps.inA, ps.tA = True, t
+                        pulse_fire(a.st, 70, 1, capA)
+                    if not ps.inB and in_now(thB):
+                        ps.inB, ps.tB = True, t
+                        pulse_fire(b.st, 70, 1, capB)
+                    if ps.inA and out_now(thA):
+                        ps.inA = False
+                    if ps.inB and out_now(thB):
+                        ps.inB = False
+                    if ps.inA and ps.inB:
+                        ps.dt = abs(ps.tA - ps.tB)
+                        if ps.dt <= p['window'] + 1e-9:
+                            ps.phase, ps.launchT = 'launch', t
+                            ps.launches += 1
+                        else:
+                            ps.phase, ps.failT = 'fail', t
+                            ps.fails += 1
+                    elif (ps.inA and t - ps.tA > p['window']) or (ps.inB and t - ps.tB > p['window']):
+                        ps.dt, ps.phase, ps.failT = -1.0, 'fail', t
+                        ps.fails += 1
+                elif ps.phase == 'launch':
+                    if out_now(thA) or out_now(thB):
+                        ps.phase = 'reset'
+                        ps.inA = ps.inB = False
+                elif ps.phase == 'fail':
+                    ps.inA = ps.inB = False
+                    if t - ps.failT > FAIL_S:
+                        ps.phase = 'reset'
+            failed = ps.phase in ('fail', 'reset')
+            heldA = ps.inA or ps.phase == 'launch'
+            heldB = ps.inB or ps.phase == 'launch'
+            TA = key_torque(C, thA, a.w, p, capA, heldA, failed)
+            TB = key_torque(C, thB, b.w, p, capB, heldB, failed)
+            buzz = 0.15 * math.sin(TAU * FAIL_HZ * (t - ps.failT)) if ps.phase == 'fail' else 0.0
+            TA += buzz * capA + pulse_torque(a.st)
+            TB += buzz * capB + pulse_torque(b.st)
+        a.st.pairT, b.st.pairT = TA, TB
+        uA = a.tick(counts_a)
+        uB = b.tick(counts_b)
+        if a.state == 'active' and b.state == 'waiting':
+            self._couple(a, b)
+        elif b.state == 'active' and a.state == 'waiting':
+            self._couple(b, a)
+        self._sync()
+        return uA, uB
+
+    @staticmethod
+    def _couple(on, off):
+        if off.time < off.armBlockUntil or off.spinBlock or off.st.crash:
+            on.state = 'waiting'
+            on.ramp = 0.0
+            on.armBlockUntil = on.time + 0.6
+            on.notice = off.notice or 'The other knob stopped: torque cut. Turn a knob to resume.'
+            on.noticeUntil = on.time + 6
+        else:
+            off.state = 'active'
+            off.ramp = 0.0
+            off.touchRef = off.theta
+
+    def snapshot(self):
+        ps = self.ps
+        return {'phase': ps.phase, 'inA': ps.inA, 'inB': ps.inB, 'tA': ps.tA, 'tB': ps.tB, 'dt': ps.dt, 'launches': ps.launches,
+                'fails': ps.fails, 'err': ps.err, 'failT': ps.failT, 'launchT': ps.launchT}

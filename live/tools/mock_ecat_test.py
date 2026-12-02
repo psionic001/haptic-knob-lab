@@ -165,7 +165,7 @@ b.s.od[(0x2006, 0x21)] = struct.pack('<H', 0)          # what the drive kept
 pend = b.pending_changes()
 check('stage 1 sees the pending change', pend and pend[0]['now'] == 0 and pend[0]['original'] == 1, pend)
 b.start_cyclic(500)
-check('stage 2 uses the ledger original (1), not the drive value (0)', b.saved.get((0x2006, 0x21)) == struct.pack('<H', 1))
+check('stage 2 uses the ledger original (1), not the drive value (0)', b.saved.get((0, 0x2006, 0x21)) == struct.pack('<H', 1))
 b.close()
 check('...and Disconnect puts back 1', b.s.od[(0x2006, 0x21)] == struct.pack('<H', 1) and not os.path.exists(LEDGER))
 

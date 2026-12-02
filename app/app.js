@@ -8,11 +8,15 @@ function setFold(btn, open) {
 'use strict';
 /* Haptic Knob Lab - user interface and simulator loop */
 (() => {
-  const { springFullDeg, C, MODES, MODE_BY_ID, SING_PARAMS, SING_MODES, Controller, SimMotor, modeTorque,
+  const { springFullDeg, C, MODES, MODE_BY_ID, SING_PARAMS, SING_MODES, Controller, SimMotor, Pair, modeTorque,
           clamp, lerp, d2r, r2d, toRpm, fromRpm, TAU } = HK;
 
   const ctl = new Controller();
   const sim = new SimMotor();
+  // v0.4.0 Two knob demo: knob B (its own Controller and simulated motor) and the Pair that links them
+  const ctl2 = new Controller();
+  const sim2 = new SimMotor();
+  const pair = new Pair(ctl, ctl2);
   // Live link hooks. live.js fills these in when the live server is running; otherwise the
   // page is the simulator exactly as before.
   const bridge = { active: () => false, drive: () => false, send: () => {}, frame: null,
@@ -36,6 +40,7 @@ function setFold(btn, open) {
     magnet: '<path d="M5 4v8a7 7 0 0 0 14 0V4"/><path d="M5 8h4M15 8h4M9 4v8a3 3 0 0 0 6 0V4"/>',
     texture: '<circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="7" r="1.6"/><circle cx="18" cy="5" r="1"/><circle cx="7" cy="12" r="1.6"/><circle cx="13" cy="13" r="1"/><circle cx="18" cy="11" r="1.6"/><circle cx="5" cy="18" r="1"/><circle cx="11" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.2"/>',
     flywheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
+    pair: '<circle cx="6.5" cy="12" r="4.5"/><circle cx="17.5" cy="12" r="4.5"/><path d="M6.5 12V8.5M17.5 12V8.5M11 12h2"/>',
   };
   const LIMITABLE = new Set(['notch', 'switch', 'endstop', 'magnet', 'ratchet', 'texture', 'spring', 'menu', 'radio', 'bungee', 'safe']);
   const svg = id => `<svg viewBox="0 0 24 24">${ICONS[id]}</svg>`;
@@ -120,6 +125,13 @@ function setFold(btn, open) {
   });
 
   function selectMode(id) {
+    // v0.4.0: a live session is either one drive or the Two knob demo's two drives
+    if (bridge.active() && bridge.twoKnob && bridge.twoKnob() !== (id === 'pair')) {
+      flash(id === 'pair' ? 'Two knob demo: Disconnect, then Start again (it needs two drives)'
+                          : 'Two-drive session: Disconnect first to use one knob');
+      return;
+    }
+    if (id !== 'pair' && ctl.mode === 'pair') { ctl2.stop(); sim2.hand.held = false; }
     ctl.setMode(id);
     bridge.send({ cmd: 'mode', mode: id });
     history.length = 0;
@@ -134,12 +146,17 @@ function setFold(btn, open) {
     $('modeName').textContent = m.name;
     $('modeDesc').textContent = m.desc;
     const host = $('modeParams'); host.innerHTML = '';
-    for (const p of m.params) buildParam(host, p, ctl.params[m.id], save);
+    const pv = ctl.params[m.id];
+    for (const p of m.params) {
+      if (p.for && !p.for.includes(pv.kind)) continue;     // v0.4.0: only the sliders of the chosen demo
+      buildParam(host, p, pv, p.k === 'kind' ? () => { save(); renderModePanel(); } : save);
+    }
     if (!m.params.length) host.innerHTML = '<div class="note">No settings. Use this to feel the bare motor.</div>';
     const acts = $('modeActions'); acts.innerHTML = '';
     if (m.actions && m.actions.includes('set')) {
-      const b = document.createElement('button'); b.className = 'btn btn-set'; b.textContent = 'SET ZERO HERE';
-      b.onclick = () => { ctl.setZero(); bridge.send({ cmd: 'zero' }); flash('Zero set'); };
+      const b = document.createElement('button'); b.className = 'btn btn-set';
+      b.textContent = m.id === 'pair' ? (pv.kind === 1 ? 'SET BOTH KEYS\' REST HERE' : 'ZERO BOTH KNOBS') : 'SET ZERO HERE';
+      b.onclick = () => { if (m.id === 'pair') pair.setZero(); else ctl.setZero(); bridge.send({ cmd: 'zero' }); flash('Zero set'); };
       acts.appendChild(b);
     }
     if (m.actions && m.actions.includes('newNut')) {
@@ -290,7 +307,8 @@ function setFold(btn, open) {
   const hand = { down: false, lastA: 0, acc: 0, base: 0, target: 0, prevTarget: 0, w: 0 };
   function mouseAngle(e) {
     const r = dial.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const cxp = ctl.mode === 'pair' ? r.left + r.width * (hand.knob ? 0.73 : 0.27) : r.left + r.width / 2;
+    const dx = e.clientX - cxp, dy = e.clientY - (r.top + r.height / 2);
     return Math.atan2(dx, -dy);   // clockwise from top
   }
   function lockSafeNow() { ctl.lockSafe(); bridge.send({ cmd: 'lock' }); flash('Safe locked: turn right to the 1st number'); }
@@ -302,11 +320,15 @@ function setFold(btn, open) {
       if (Math.hypot(dx, dy) < 0.3 * Math.min(r.width, r.height) / 2) { lockSafeNow(); return; }
     }
     if (bridge.drive()) return;              // the real motor is turned by a real hand
-    const shaft = bridge.active() ? ctl.theta : sim.theta;
+    // v0.4.0 Two knob demo: the left half of the dial area is knob A, the right half knob B
+    const r0 = dial.getBoundingClientRect();
+    hand.knob = ctl.mode === 'pair' && e.clientX > r0.left + r0.width / 2 ? 1 : 0;
+    const hc = hand.knob ? ctl2 : ctl, hs = hand.knob ? sim2 : sim;
+    const shaft = bridge.active() ? hc.theta : hs.theta;
     dial.setPointerCapture(e.pointerId);
     hand.down = true; hand.lastA = mouseAngle(e); hand.acc = 0; hand.base = shaft;
     hand.target = hand.prevTarget = shaft; hand.w = 0;
-    sim.hand.held = true; sim.hand.target = shaft; sim.hand.targetW = 0;
+    hs.hand.held = true; hs.hand.target = shaft; hs.hand.targetW = 0;
     dial.classList.add('grabbing');
   });
   dial.addEventListener('pointermove', e => {
@@ -315,13 +337,14 @@ function setFold(btn, open) {
     let d = a - hand.lastA; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU;
     hand.lastA = a; hand.acc += d; hand.target = hand.base + hand.acc;
   });
-  const release = () => { hand.down = false; sim.hand.held = false; dial.classList.remove('grabbing'); };
+  const release = () => { hand.down = false; sim.hand.held = false; sim2.hand.held = false; dial.classList.remove('grabbing'); };
   dial.addEventListener('pointerup', release);
   dial.addEventListener('pointercancel', release);
 
   // ---------------- Simulation loop ----------------
   const SUB = 10;                 // physics steps per control cycle (10 kHz)
   let pending = 0;                // torque command waiting to be applied (one-cycle delay, like EtherCAT)
+  let pending2 = 0;               // v0.4.0: knob B's
   let lastT = performance.now(), simAcc = 0;
   const history = [];
   let simTime = 0;
@@ -335,19 +358,25 @@ function setFold(btn, open) {
     if (hand.down) { const wNew = (t1 - t0) / Math.max(dtReal, 1e-3); hand.w += 0.3 * (wNew - hand.w); }
     // A mouse can't feel force, so the simulated hand pushes just under the cap: a full-tension
     // wall always holds, weaker walls yield a little. (A real hand can push harder than 1.2 N·m.)
-    sim.MAX_HAND = Math.max(0.06, 0.95 * ctl.capNm());
+    sim.MAX_HAND = sim2.MAX_HAND = Math.max(0.06, 0.95 * ctl.capNm());
+    const two = ctl.mode === 'pair', hs = two && hand.knob ? sim2 : sim;
     for (let i = 0; i < ticks; i++) {
-      if (hand.down) { sim.hand.target = lerp(t0, t1, (i + 1) / ticks); sim.hand.targetW = hand.w; }
+      if (hand.down) { hs.hand.target = lerp(t0, t1, (i + 1) / ticks); hs.hand.targetW = hand.w; }
       const tau = sim.delay(pending / 1000 * C.RATED_NM);
       for (let s = 0; s < SUB; s++) sim.step(C.DT / SUB, tau);
-      pending = ctl.tick(sim.counts());
+      if (two) {                                   // v0.4.0 Two knob demo: both knobs, one Pair
+        const tau2 = sim2.delay(pending2 / 1000 * C.RATED_NM);
+        for (let s = 0; s < SUB; s++) sim2.step(C.DT / SUB, tau2);
+        [pending, pending2] = pair.tick(sim.counts(), sim2.counts());
+      } else pending = ctl.tick(sim.counts());
       simTime += C.DT;
     }
     hand.prevTarget = t1;
-    if (!hand.down) { hand.target = hand.prevTarget = sim.theta; }
+    if (!hand.down) { hand.target = hand.prevTarget = hs.theta; }
 
     history.push({ t: simTime, ang: r2d(ctl.theta - ctl.zero), T: ctl.out, rpm: toRpm(ctl.w),
-                   wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid) });
+                   wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid),
+                   angB: two ? r2d(ctl2.theta - ctl2.zero) : 0, TB: two ? ctl2.out : 0 });
     while (history.length && history[0].t < simTime - 8) history.shift();
   }
 
@@ -381,6 +410,7 @@ function setFold(btn, open) {
   function drawDial() {
     const { g, w, h } = fit(dial);
     g.clearRect(0, 0, w, h);
+    if (ctl.mode === 'pair') { drawPair(g, w, h); return; }
     const cx = w / 2, cy = h / 2 - 8, R = Math.min(w, h - 30) / 2 - 14;
     if (R < 60) return;
     const rel = ctl.theta - ctl.zero;
@@ -791,6 +821,123 @@ function setFold(btn, open) {
     }
   }
 
+  // ---------------- v0.4.0 Two knob demo: two dials ----------------
+  const pairMsg = { fails: 0, launches: 0, failAt: -1e9, launchAt: -1e9, failTxt: '' };
+  function drawPair(g, w, h) {
+    const p = ctl.params.pair, ps = pair.ps, keys = p.kind === 1;
+    const R = Math.min(w * 0.2, (h - 70) / 2), cy = h / 2 - 6;
+    if (R < 40) return;
+    const now = performance.now();
+    if (ps.fails > pairMsg.fails) {
+      pairMsg.failAt = now;
+      pairMsg.failTxt = ps.dt >= 0 ? `keys ${ps.dt.toFixed(2)} s apart (limit ${p.window.toFixed(1)} s)` : 'the other key was not turned in time';
+    }
+    if (ps.launches > pairMsg.launches) pairMsg.launchAt = now;
+    pairMsg.fails = ps.fails; pairMsg.launches = ps.launches;
+    const knobs = [[ctl, w * 0.27, 'A', COL.teal, 0], [ctl2, w * 0.73, 'B', COL.violet, 1]];
+    for (const [c, cx, name, col, k] of knobs) {
+      const rel = c.theta - c.zero, cap = Math.max(c.capNm(), 1e-6);
+      let grd = g.createRadialGradient(cx, cy - R * 0.3, R * 0.1, cx, cy, R);
+      grd.addColorStop(0, '#1a2650'); grd.addColorStop(1, '#0a0f20');
+      g.fillStyle = grd; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
+      g.strokeStyle = COL.line; g.lineWidth = 2; g.stroke();
+      for (let d = 0; d < 360; d += 15) {
+        const big = d % 90 === 0, a = d2r(d);
+        const [x1, y1] = P(cx, cy, R - 3, a), [x2, y2] = P(cx, cy, R - (big ? 13 : 7), a);
+        g.strokeStyle = big ? '#5a6a92' : '#2c3a5e'; g.lineWidth = big ? 2 : 1;
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+      const band = R - 22;
+      if (keys) {                                  // the key's travel, click-in zone and stops
+        const K0 = d2r(p.key);
+        g.lineWidth = 10; g.lineCap = 'butt';
+        g.strokeStyle = 'rgba(45,212,191,.18)'; arc(g, cx, cy, band, 0, 0.85 * K0); g.stroke();
+        g.strokeStyle = 'rgba(245,158,11,.55)'; arc(g, cx, cy, band, 0.85 * K0, K0); g.stroke();
+        for (const a of [K0, -d2r(3)]) {
+          const [x1, y1] = P(cx, cy, band + 10, a), [x2, y2] = P(cx, cy, band - 10, a);
+          g.strokeStyle = COL.red; g.lineWidth = 3; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+        }
+        const inK = k ? ps.inB : ps.inA;
+        if (inK || ps.phase === 'launch') {
+          const [x, y] = P(cx, cy, band, K0);
+          g.fillStyle = ps.phase === 'launch' ? COL.green : COL.amber;
+          g.beginPath(); g.arc(x, y, 6, 0, TAU); g.fill();
+        }
+      }
+      // torque this knob is giving, as an arc outside the face
+      const T = steady('pairT' + k, c.out), f = clamp(Math.abs(T) / cap, 0, 1);
+      if (f > 0.01) {
+        g.strokeStyle = heatSmooth(f); g.lineWidth = 5; g.lineCap = 'round';
+        arc(g, cx, cy, R + 7, rel, rel + Math.sign(T) * f * d2r(90)); g.stroke(); g.lineCap = 'butt';
+      }
+      // knob
+      const kr = R * 0.45;
+      grd = g.createRadialGradient(cx - kr * 0.3, cy - kr * 0.4, kr * 0.1, cx, cy, kr);
+      grd.addColorStop(0, '#5b6888'); grd.addColorStop(0.7, '#2a3350'); grd.addColorStop(1, '#151b2e');
+      g.fillStyle = grd; g.beginPath(); g.arc(cx, cy, kr, 0, TAU); g.fill();
+      g.strokeStyle = '#0a0f1e'; g.lineWidth = 1.5;
+      for (let i = 0; i < 48; i++) {
+        const a = rel + i * TAU / 48, [x1, y1] = P(cx, cy, kr, a), [x2, y2] = P(cx, cy, kr - 6, a);
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+      {
+        const [x1, y1] = P(cx, cy, kr * 0.55, rel), [x2, y2] = P(cx, cy, kr - 8, rel);
+        g.strokeStyle = col; g.lineWidth = 4; g.lineCap = 'round'; g.shadowColor = col; g.shadowBlur = 10;
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.shadowBlur = 0; g.lineCap = 'butt';
+        const [x, y] = P(cx, cy, band, rel);
+        g.fillStyle = '#fff'; g.shadowColor = col; g.shadowBlur = 14; g.beginPath(); g.arc(x, y, 6, 0, TAU); g.fill(); g.shadowBlur = 0;
+      }
+      if (hand.down && hand.knob === k) {
+        const hs = k ? sim2 : sim, ha = hs.hand.target - c.zero, [x, y] = P(cx, cy, band, ha);
+        g.fillStyle = 'rgba(167,139,250,.9)'; g.beginPath(); g.arc(x, y, 8, 0, TAU); g.fill();
+        g.fillStyle = '#1b1240'; g.font = '700 9px Segoe UI'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('✋', x, y + 1);
+      }
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      const deg = r2d(rel);
+      g.fillStyle = COL.text; g.font = `700 ${Math.round(kr * 0.32)}px Segoe UI`;
+      g.fillText((deg >= 0 ? '+' : '') + deg.toFixed(0) + '°', cx, cy - kr * 0.05);
+      g.fillStyle = heatSmooth(f); g.font = `700 ${Math.round(kr * 0.17)}px Segoe UI`;
+      g.fillText((Math.abs(T) < 0.0005 ? 0 : T).toFixed(2) + ' N·m', cx, cy + kr * 0.32);
+      g.fillStyle = col; g.font = '800 15px Segoe UI';
+      g.fillText('KNOB ' + name + (k === 0 ? '' : ''), cx, cy + R + 22);
+    }
+    // middle: how the two are linked, or the launch console
+    const mx = w / 2;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (!keys) {
+      g.fillStyle = COL.text; g.font = '800 20px Segoe UI';
+      g.fillText(`${p.ratio} : 1`, mx, cy - 26);
+      g.fillStyle = COL.dim; g.font = '600 12px Segoe UI';
+      g.fillText(p.reverse ? '⟲ reversed' : '⟳ same way', mx, cy - 4);
+      const tw = r2d(ps.err || 0), fr = clamp(Math.abs(tw) / Math.max(1, p.slip), 0, 1);
+      g.fillText('twist ' + tw.toFixed(0) + '°', mx, cy + 18);
+      g.fillStyle = '#22304f'; g.fillRect(mx - 30, cy + 30, 60, 6);
+      g.fillStyle = fr > 0.97 ? COL.red : heatSmooth(fr); g.fillRect(mx - 30, cy + 30, 60 * fr, 6);
+      if (fr > 0.97) { g.fillStyle = COL.red; g.font = '700 11px Segoe UI'; g.fillText('slipping', mx, cy + 48); }
+    } else {
+      const both = ctl.state === 'active' && ctl2.state === 'active';
+      let big = 'READY', small = 'Turn both keys together', colr = COL.teal;
+      if (!both) { big = '—'; small = ctl.state === 'disabled' ? 'Press ENABLE' : 'Turn a key to arm'; colr = COL.dim; }
+      else if (ps.phase === 'launch' || now - pairMsg.launchAt < 2500) { big = 'LAUNCH!'; small = `keys ${ps.dt.toFixed(2)} s apart`; colr = COL.green; }
+      else if (now - pairMsg.failAt < 2500) { big = 'FAILED'; small = pairMsg.failTxt; colr = COL.red; }
+      else if (ps.phase === 'reset') { big = 'RESET'; small = 'Turn both keys back'; colr = COL.amber; }
+      else if (ps.inA !== ps.inB) {
+        const left = Math.max(0, p.window - (ctl.time - (ps.inA ? ps.tA : ps.tB)));
+        big = 'KEY ' + (ps.inA ? 'B!' : 'A!'); small = left.toFixed(1) + ' s left'; colr = COL.amber;
+      }
+      g.fillStyle = colr; g.font = `800 ${Math.round(Math.min(30, w * 0.035))}px Segoe UI`;
+      if (big === 'LAUNCH!' || big === 'FAILED') { g.shadowColor = colr; g.shadowBlur = 18; }
+      g.fillText(big, mx, cy - 12); g.shadowBlur = 0;
+      g.fillStyle = COL.dim; g.font = '600 12px Segoe UI';
+      g.fillText(small, mx, cy + 14);
+      g.fillText(`launches ${ps.launches} · fails ${ps.fails}`, mx, cy + 36);
+    }
+    if (performance.now() < flashUntil) {
+      g.fillStyle = COL.teal; g.font = '700 16px Segoe UI'; g.textAlign = 'center';
+      g.fillText(flashMsg, mx, 18);
+    }
+  }
+
   // ---------------- Torque bar ----------------
   function drawTorque() {
     const { g, w, h } = fit($('gTorque'));
@@ -934,7 +1081,8 @@ function setFold(btn, open) {
       texture: 'Texture landscape · ball = shaft, ✋ = your hand', free: 'Speed trace',
       drone: 'Drone trace · body angle, knob and P / I / D', menu: 'Feel curve · torque vs angle',
       radio: 'Feel curve · torque vs angle (stations pull you in)', bungee: 'Feel curve · torque vs angle',
-      backlash: 'Feel curve · load resistance vs speed', safe: 'Feel curve · torque vs angle' })[id] || 'Feel';
+      backlash: 'Feel curve · load resistance vs speed', safe: 'Feel curve · torque vs angle',
+      pair: 'Angle trace · knob A (teal) and knob B (violet)' })[id] || 'Feel';
   }
 
   function axes(g, x0, y0, x1, y1) {
@@ -962,6 +1110,15 @@ function setFold(btn, open) {
       });
       g.stroke();
     };
+
+    if (mode === 'pair') {                          // v0.4.0: both knobs' angles
+      const pp = ctl.params.pair, sc = pp.kind === 1 ? Math.max(30, pp.key * 1.15) : 360;
+      trace(s => s.ang, sc, COL.teal, 2);
+      trace(s => s.angB || 0, sc, COL.violet, 2);
+      label(g, '+' + Math.round(sc) + '°', 2, y0 + 6); label(g, '−' + Math.round(sc) + '°', 2, y1 - 6);
+      label(g, 'A', x1 - 40, y0 + 8, COL.teal); label(g, 'B', x1 - 20, y0 + 8, COL.violet);
+      return;
+    }
 
     if (mode === 'spring' || mode === 'pid' || mode === 'free' || mode === 'flywheel' || mode === 'drone') {
       if (mode === 'free') {
@@ -1171,6 +1328,6 @@ function setFold(btn, open) {
   renderModePanel();
   requestAnimationFrame(frame);
 
-  window.HKL = { ctl, sim, hand, history, bridge, settingsPayload, renderModePanel, flash, doStop, setSafety, selectMode,
+  window.HKL = { ctl, sim, ctl2, sim2, pair, hand, history, bridge, settingsPayload, renderModePanel, flash, doStop, setSafety, selectMode,
                  getGrip: () => gripObj.grip };   // used by live.js; also handy in the browser console
 })();

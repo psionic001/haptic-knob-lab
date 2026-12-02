@@ -17,8 +17,12 @@
 
   let st = null, serverOk = true, lastOk = performance.now(), wasConnected = false;
   const $ = id => document.getElementById(id);
-  const post = m => fetch('/api/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify(m) }).catch(() => {});
+  // v0.4.0: with "Two knob demo" chosen in the mode list, every connect asks for a TWO-drive session
+  const post = m => {
+    if (m && m.cmd === 'connect') m = Object.assign({}, m, { pair: H.ctl.mode === 'pair' });
+    return fetch('/api/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                               body: JSON.stringify(m) }).catch(() => {});
+  };
 
   let bootSeen = '';
   async function poll() {
@@ -46,13 +50,14 @@
   bridge.active = connected;
   bridge.drive = () => connected() && st.source === 'drive';
   bridge.send = m => { if (serverOk) post(m); };
+  bridge.twoKnob = () => !!(st && st.twoKnob);
 
   const STAGE_NAME = { off: 'Not connected', look: '1 · Look', listen: '2 · Listen', 'feel-wait': '3 · Feel (starting)',
                        feel: '3 · Feel', 'back-wait': '3 → 2', starting: 'Starting' };
   bridge.label = () => {
     if (!serverOk) return ['red', 'SERVER LOST'];
     if (!connected()) return ['teal', 'SIMULATOR · live server ready'];
-    const who = st.source === 'fake' ? 'FAKE DRIVE' : 'A6 DRIVE';
+    const who = (st.source === 'fake' ? 'FAKE DRIVE' : 'A6 DRIVE') + (st.twoKnob ? 'S ×2' : '');
     return [st.source === 'fake' ? 'violet' : (st.stage === 'feel' ? 'red' : 'amber'), `${who} · stage ${STAGE_NAME[st.stage] || st.stage}`];
   };
   bridge.statusOverride = () => {
@@ -92,7 +97,17 @@
     ctl.driveTqNm = (s.drive && s.drive.state === 'Operation enabled') ? (s.drive.torquePct || 0) / 100 * HK.C.RATED_NM
       : (s.drive && s.drive.state ? 0 : null);
     if (s.stage === 'look') ctl.out = ctl.effT = 0;
+    // v0.4.0 Two knob demo: knob B and the pair state
+    if (s.twoKnob && s.b) {
+      const c2 = H.ctl2;
+      for (const k of ['theta', 'zero', 'w', 'out', 'outUnits', 'effT', 'state', 'stopReason', 'time', 'notice', 'noticeUntil', 'capPct'])
+        if (k in s.b) c2[k] = s.b[k];
+      if (s.stage === 'look') c2.out = c2.effT = 0;
+      if (s.pair) Object.assign(H.pair.ps, s.pair);
+      if (ctl.mode !== 'pair') { ctl.mode = 'pair'; H.renderModePanel(); }
+    }
     // fake hand
+    const hs = hand.knob ? H.sim2 : sim;
     if (s.source === 'fake') {
       if (hand.down) {
         const dt = Math.max(1e-3, (now - (lastHandSend || now - 16)) / 1000);
@@ -100,21 +115,23 @@
           const wNew = (hand.target - hand.prevTarget) / dt;
           hand.w += 0.3 * (wNew - hand.w);
           hand.prevTarget = hand.target;
-          post({ cmd: 'hand', held: true, target: hand.target, w: hand.w });
+          post({ cmd: 'hand', knob: hand.knob || 0, held: true, target: hand.target, w: hand.w });
           lastHandSend = now;
         }
-        sim.hand.held = true; sim.hand.target = hand.target;
+        hs.hand.held = true; hs.hand.target = hand.target;
       } else {
-        if (handWasDown) post({ cmd: 'hand', held: false, target: ctl.theta, w: 0 });
-        hand.target = hand.prevTarget = ctl.theta; hand.w = 0;
-        sim.hand.held = false;
+        const hc = hand.knob ? H.ctl2 : ctl;
+        if (handWasDown) post({ cmd: 'hand', knob: hand.knob || 0, held: false, target: hc.theta, w: 0 });
+        hand.target = hand.prevTarget = hc.theta; hand.w = 0;
+        sim.hand.held = false; H.sim2.hand.held = false;
       }
       handWasDown = hand.down;
     } else { sim.hand.held = false; hand.down = false; }
     if (s.time !== lastHistT) {
       lastHistT = s.time;
       history.push({ t: s.time, ang: r2d(ctl.theta - ctl.zero), T: ctl.out, rpm: toRpm(ctl.w),
-                     wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid) });
+                     wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid),
+                     angB: s.twoKnob ? r2d(H.ctl2.theta - H.ctl2.zero) : 0 });
       while (history.length && history[0].t < s.time - 8) history.shift();
     }
   };
@@ -182,12 +199,12 @@
       differently from what was asked.</label>`;
   // v0.3.6 torque-filter test (psionic001 21 Nov): C01.03 for this session only. Never remembered: each Connect starts at "yours".
   let tfHz = 0;
-  const tfBox = () => `<label class="check lk-tf">Torque filter C01.03 for this session:
+  const tfBox = () => (st && st.twoKnob) ? '' : `<label class="check lk-tf">Torque filter C01.03 for this session:
       <select class="lkTf">${[[0, 'leave as it is (112 Hz on the bench drive)'], [200, '200 Hz (factory default)'], [400, '400 Hz']]
         .map(([v, t]) => `<option value="${v}" ${v === tfHz ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <span class="lk-tf-note">Written to the drive before stage 2 (recorded first) and put back on Disconnect. Press Disconnect
       before you power off, so the motor goes back to 112 Hz for the rig.</span></label>`;
-  const listenMsg = () => ({ cmd: 'listen', leaveRunaway: leaveRun(), speedLoop: { on: spdOn(), hz: spdHz() }, torqueFilterHz: tfHz || null });
+  const listenMsg = () => ({ cmd: 'listen', leaveRunaway: leaveRun(), speedLoop: { on: spdOn(), hz: spdHz() }, torqueFilterHz: (st && st.twoKnob) ? null : (tfHz || null) });
   const autoMsg = (t) => { const e = $('lkAuto'); if (!e) return; e.textContent = t || ''; e.hidden = !t; };
   function autoStart(enable) { auto = { t0: Date.now(), sent: {}, seen: false, lookAt: 0, enable: !!enable }; autoMsg('Starting: connecting…'); }
   function autoStop(msg) { auto = null; autoMsg(msg || ''); if (msg) H.flash(msg); }
@@ -269,6 +286,7 @@
   function render(stage) {
     rendered = stage;
     const c = (st && st.source) || 'none';
+    const two = !!(st && st.twoKnob);   // v0.4.0 Two knob demo session
     let h = '';
     if (stage === 'off' || stage === 'starting') {
       const guidedBox = `<label class="check lk-guided"><input type="checkbox" id="lkGuided" ${guided() ? 'checked' : ''}>
@@ -294,7 +312,7 @@
            <div class="kvs">${row('Device', 'lkName')}${row('Drive state', 'lkDs')}${row('Fault', 'lkFault')}
              ${row('Position', 'lkPos')}${row('C06.20 runaway protection', 'lkRun')}${row('C13.05 sync mode', 'lkSync')}
              ${row('Max torque 6072h', 'lk6072')}${row('Gear ratio 6091h', 'lkGear')}${row('C01.03 torque filter', 'lkTfNow')}</div>
-           ${unitsBlock()}
+           ${unitsBlock()}${st && st.twoKnob ? knobBBlock() : ''}
            <div class="lk-row" id="lkPendRow" hidden>${btn('lkRestore', 'Put back drive settings', 'btn-feel')}</div>
            ${runBox()}${spdBox()}${tfBox()}
            <div class="lk-row">${btn('lkListen', 'Next: stage 2 (1 kHz link)', 'btn-set')}${btn('lkDisc', 'Disconnect')}</div>`;
@@ -307,11 +325,16 @@
            ${recBlock()}
            <div class="gates" id="lkGates"></div>
            <div class="check-list">
-             <b>Before stage 3, at the bench:</b>${ckToday() ? `<div class="hint-s">Ticked earlier today (${ckToday()}). Untick anything that has changed.</div>` : ''}
-             ${['Motor clamped in its bracket on the bench', 'Knurled knob fitted and tight (no lever)',
+             <b>Before stage 3, at the bench:</b>${ckToday() && !two ? `<div class="hint-s">Ticked earlier today (${ckToday()}). Untick anything that has changed.</div>` : ''}
+             ${(two ? ['BOTH motors clamped in their brackets on the bench',     // v0.4.0: never pre-ticked for two knobs
+                       'A small, round, smooth knob on each shaft, tight (no lever, arm, handle or key shape)',
+                       'Cables, hair and clothing clear of both shafts', 'Other EtherCAT programs closed',
+                       'Everyone at the bench can reach STOP or the mains switch',
+                       'Cap 5 % and overspeed trip 150 rpm for the first run']
+                    : ['Motor clamped in its bracket on the bench', 'Knurled knob fitted and tight (no lever)',
                 'Cables and clothing clear of the shaft', 'Other EtherCAT programs closed', 'Mains switch within reach',
-                'Cap 5 % and overspeed trip 150 rpm for the first run']
-               .map((t, i) => `<label class="check"><input type="checkbox" class="lkCk" data-i="${i}" ${ckToday() ? 'checked' : ''}> ${t}</label>`).join('')}
+                'Cap 5 % and overspeed trip 150 rpm for the first run'])
+               .map((t, i) => `<label class="check"><input type="checkbox" class="lkCk" data-i="${i}" ${ckToday() && !two ? 'checked' : ''}> ${t}</label>`).join('')}
            </div>
            <div class="lk-row">${btn('lkFeel', 'Stage 3: allow torque', 'btn-feel')}${btn('lkDisc', 'Disconnect')}</div>`;
     } else {
@@ -368,6 +391,8 @@
     on('lkMeasure', () => post({ cmd: 'measureStart' }));
     on('lkDirN', () => post({ cmd: 'reverse', on: false }));
     on('lkDirR', () => post({ cmd: 'reverse', on: true }));
+    on('lkBDirN', () => post({ cmd: 'reverse', on: false, knob: 1 }));
+    on('lkBDirR', () => post({ cmd: 'reverse', on: true, knob: 1 }));
     on('lkMeasureDone', () => post({ cmd: 'measureEnd', turns: +$('lkTurns').value || 1 }));
     on('lkFeel', () => {
       const all = [...document.querySelectorAll('.lkCk')].every(x => x.checked);
@@ -381,6 +406,19 @@
     on('lkTDrop', () => post({ cmd: 'test', what: 'drop', n: 5 }));
     on('lkTStall', () => post({ cmd: 'test', what: 'stall', ms: 30 }));
     if ((stage === 'off' || stage === 'starting') && $('lkAdapter')) fillAdapters();
+  }
+
+  // v0.4.0 Two knob demo: drive 2 = knob B
+  function knobBBlock() {
+    return `<div class="units knob-b">
+      <div class="kv"><span><b>Knob B</b> (drive 2)</span><b id="lkBName">–</b></div>
+      ${row('Knob B state', 'lkBDs')}${row('Knob B fault', 'lkBFault')}${row('Knob B position', 'lkBPos')}
+      ${row('Knob B C06.20', 'lkBRun')}
+      <div class="kv dir-row"><span>Knob B direction</span>
+        <span class="seg dir-seg"><button id="lkBDirN">Normal</button><button id="lkBDirR">Reversed</button></span></div>
+      <div class="hint-s">Turn knob B clockwise. If its needle goes anticlockwise, choose Reversed. Knob A is drive 1, the
+        first drive on the cable from the PC.</div>
+    </div>`;
   }
 
   function recBlock() {
@@ -434,8 +472,21 @@
     const i = st.info || {}, d = st.drive || {}, L = st.link || {};
     set('lkName', String(i['Device name'] || '–'));
     motorBadge(st, i);
-    set('lkDs', d.state || '–');
-    set('lkFault', d.fault ? (d.faultText || 'yes') : 'none', d.fault ? 'bad' : '');
+    const b = st.twoKnob && st.b ? st.b : null, bd = b ? b.drive || {} : {};
+    set('lkDs', b ? `A: ${d.state || '–'} · B: ${bd.state || '–'}` : (d.state || '–'));
+    set('lkFault', b ? (d.fault || bd.fault ? `A: ${d.fault ? d.faultText || 'yes' : 'none'} · B: ${bd.fault ? bd.faultText || 'yes' : 'none'}` : 'none')
+                     : (d.fault ? (d.faultText || 'yes') : 'none'), (d.fault || bd.fault) ? 'bad' : '');
+    if (b) {
+      const bi = b.info || {};
+      set('lkBName', String(bi['Device name'] || '–'));
+      set('lkBDs', bd.state || '–');
+      set('lkBFault', bd.fault ? (bd.faultText || 'yes') : 'none', bd.fault ? 'bad' : '');
+      set('lkBPos', b.counts == null ? '–' : `${b.counts} counts · ${(r2d(b.theta - b.zero)).toFixed(1)}°`);
+      const rb = bi['C06.20 runaway protection'];
+      set('lkBRun', rb == null ? 'unread' : rb ? 'ON (may trip Er06.0)' : 'off', rb ? 'warn' : '');
+      const ub = st.units || {};
+      if ($('lkBDirN')) { $('lkBDirN').className = ub.reversed2 ? '' : 'on'; $('lkBDirR').className = ub.reversed2 ? 'on' : ''; }
+    }
     set('lkPos', st.counts == null ? '–' : `${st.counts} counts · ${(r2d(st.theta - st.zero)).toFixed(1)}°`);
     const run = i['C06.20 runaway protection'];
     set('lkRun', run == null ? 'unread' : run ? 'ON (may trip Er06.0)' : 'off', run ? 'warn' : '');
@@ -452,7 +503,8 @@
     set('lkJit', g.n ? `max ${(g.max_us / 1000).toFixed(2)} ms · late ${g.over1_5ms}` : '–', g.max_us > 3000 ? 'warn' : '');
     set('lkLost', `${L.lost || 0} / ${L.stalls || 0}`, (L.lost || L.stalls) ? 'warn' : '');
     set('lkHealthy', L.healthyS ? L.healthyS.toFixed(1) + ' s' : '0 s');
-    set('lkTq', (d.torquePct || 0).toFixed(1) + ' % rated');
+    set('lkTq', b ? `A ${(d.torquePct || 0).toFixed(1)} % · B ${(bd.torquePct || 0).toFixed(1)} % rated`
+                  : (d.torquePct || 0).toFixed(1) + ' % rated');
     const sl = st.speedLoop;
     set('lkSpd', !sl ? 'off (app torque only)' : `${sl.hz.toFixed(0)} Hz · ` + (st.csv
       ? `ACTIVE: damping ${(st.speedDamping || 0).toFixed(3)} N·m per rad/s, target ${(st.speedTargetRpm || 0).toFixed(1)} rpm`

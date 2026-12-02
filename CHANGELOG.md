@@ -3,6 +3,21 @@
 All dates 2026. "Bench" means tested on the real servo; "simulator" means the simulator, mock and fake drive only.
 [DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
 
+## v0.4.0 (2 Dec; simulator and fake drives)
+- **Two knob demo** (new menu item): two drives on one cable, two knobs on screen.
+  - **Linked shaft:** turn either knob and the other follows; hold one and the other feels held. Ratio 1-8
+    (a gearbox: one knob turns easily, the other pushes harder), a Reverse switch, stiffness and a slip clutch.
+  - **Two-key launch:** each knob is a spring-loaded key with an end stop. Both keys must click in within a
+    set time (0.5 s by default) to LAUNCH; otherwise it fails with a buzz and both keys spring back.
+  - ENABLE, STOP, a fault, lost frames or an oscillation cut on either knob acts on both.
+  - The app accepts exactly two EtherCAT devices only for this demo; normal sessions still need exactly one.
+    C06.20 is recorded and put back on both drives. Speed mode and the torque-filter test are off for two knobs.
+  - Its own stage 3 checklist: round, smooth knobs on both shafts, and everyone can reach STOP.
+- Found in the browser check and fixed before release: changing the ratio or direction mid-session no longer
+  makes knob B jump, and at the 5 % bring-up cap the keys now spring back (their spring was weaker than the
+  motor's stiction).
+- New tests: `pair_study.cjs`, `pair_parity.py`, `mock_pair_test.py`, `fake_pair_e2e.py`.
+
 ## v0.3.8 (2 Dec): first public release
 - Public README with the build story, safety rules and quick start; this changelog; the development process.
 - Print settings in [HARDWARE.md](HARDWARE.md).

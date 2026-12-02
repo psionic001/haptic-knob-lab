@@ -1,0 +1,210 @@
+// v0.4.0 Two knob demo study (simulator physics: measured 4 ms delay, 112 Hz filter, stick-slip friction).
+// Run: node tools/pair_study.cjs   (from live/). Exit code 1 if any check fails.
+const fs = require('fs'), path = require('path');
+const src = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'engine.js'), 'utf8');
+const HK = new Function(src + '; return HK;')();
+const { C, Controller, SimMotor, Pair, TAU, d2r, r2d, toRpm } = HK;
+
+let fails = 0;
+const check = (ok, what) => { console.log((ok ? '  ok   ' : '  FAIL ') + what); if (!ok) fails++; };
+
+function rig(params, opts = {}) {
+  const a = new Controller(), b = new Controller();
+  a.mode = 'pair'; Object.assign(a.params.pair, params);
+  a.capPct = opts.cap || 50;
+  const pr = new Pair(a, b);
+  const mA = new SimMotor(), mB = new SimMotor();
+  mA.setGrip(opts.grip || 2); mB.setGrip(opts.grip || 2);
+  mA.MAX_HAND = mB.MAX_HAND = 2.5;
+  let uA = 0, uB = 0, t = 0;
+  const log = { cuts: 0, stops: [], maxRpmB: 0, maxTB: 0 };
+  const step = () => {
+    const tA = mA.delay(uA / 1000 * C.RATED_NM), tB = mB.delay(uB / 1000 * C.RATED_NM);
+    for (let s = 0; s < 10; s++) { mA.step(C.DT / 10, tA); mB.step(C.DT / 10, tB); }
+    const n0 = a.notice + a.noticeUntil + b.notice + b.noticeUntil;
+    [uA, uB] = pr.tick(mA.counts(), mB.counts());
+    if (/oscillation/.test(a.notice + b.notice) && n0 !== a.notice + a.noticeUntil + b.notice + b.noticeUntil) log.cuts++;
+    t += C.DT;
+    log.maxRpmB = Math.max(log.maxRpmB, Math.abs(toRpm(mB.w)));
+    log.maxTB = Math.max(log.maxTB, Math.abs(uB / 1000 * C.RATED_NM));
+  };
+  const run = (secs, fn) => { const n = Math.round(secs / C.DT); for (let i = 0; i < n; i++) { if (fn) fn(i * C.DT); step(); } };
+  // hand on a knob: move its target smoothly
+  const turn = (m, deg, secs) => {
+    const from = m.hand.held ? m.hand.target : m.theta; m.hand.held = true;
+    const to = from + d2r(deg), w = d2r(deg) / secs;
+    run(secs, x => { m.hand.target = from + (to - from) * Math.min(1, x / secs); m.hand.targetW = w; });
+    m.hand.targetW = 0;
+  };
+  const hold = (m) => { m.hand.held = true; m.hand.target = m.theta; m.hand.targetW = 0; };
+  const letGo = (m) => { m.hand.held = false; };
+  a.enable();
+  return { a, b, pr, mA, mB, run, turn, hold, letGo, log, get t() { return t; } };
+}
+
+// ---- 1. Linked 1:1, turn A, B free: B follows
+console.log('Linked shaft 1:1, hand on A only');
+{
+  const r = rig({ kind: 0, ratio: 1, reverse: 0, stiff: 60, slip: 30 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1);                  // touch arms both
+  check(r.a.state === 'active' && r.b.state === 'active', 'a touch on A arms both knobs');
+  r.turn(r.mA, 180, 1.5); r.run(1.0);
+  const lag = r2d(r.mA.theta - r.mB.theta);
+  check(Math.abs(lag) < 12, `B follows A through 180 deg (lag ${lag.toFixed(1)} deg)`);
+  check(r.log.cuts === 0 && r.a.state === 'active', 'no oscillation cut');
+  r.letGo(r.mA); r.run(2.0);
+  const settle = Math.abs(r2d(r.mA.w)) + Math.abs(r2d(r.mB.w));
+  check(settle < 1, `both settle after letting go (${settle.toFixed(2)} deg/s)`);
+}
+
+// ---- 2. Reversed
+console.log('Linked shaft reversed');
+{
+  const r = rig({ kind: 0, ratio: 1, reverse: 1, stiff: 60, slip: 30 });
+  r.run(0.2); r.turn(r.mA, 90, 1.0); r.run(1.0);
+  const bDeg = r2d(r.mB.theta), aDeg = r2d(r.mA.theta);
+  check(bDeg < -70, `B turns the other way (A ${aDeg.toFixed(0)}, B ${bDeg.toFixed(0)} deg)`);
+}
+
+// ---- 3. Gearbox 4:1: B turns a quarter; holding B, A feels a quarter of B's force
+console.log('Gearbox 4:1');
+{
+  const r = rig({ kind: 0, ratio: 4, reverse: 0, stiff: 60, slip: 30 });
+  r.run(0.2); r.turn(r.mA, 360, 2.0); r.run(1.0);
+  const bDeg = r2d(r.mB.theta);
+  check(Math.abs(bDeg - 90) < 10, `A one turn -> B ${bDeg.toFixed(1)} deg (want ~90)`);
+  r.hold(r.mB); r.turn(r.mA, 60, 0.5); r.run(0.5);
+  const TA = Math.abs(r.a.out), TB = Math.abs(r.b.out);
+  check(TB > 3 * TA && TB > 0.1, `B held: B pushes ${TB.toFixed(2)} N.m, A feels ${TA.toFixed(2)} N.m (4x)`);
+  check(TB <= r.b.capNm() + 1e-9, 'B stays under the cap');
+}
+
+// ---- 4. Tug of war: both held and pulled against each other, then one lets go
+console.log('Both hands, fighting, then one lets go');
+{
+  const r = rig({ kind: 0, ratio: 1, reverse: 0, stiff: 100, slip: 90 });
+  r.run(0.2); r.turn(r.mA, 3, 0.05); r.hold(r.mB);
+  r.turn(r.mA, 40, 0.5); r.run(1.0);
+  r.letGo(r.mA); r.run(1.5);
+  check(r.log.cuts === 0, 'no oscillation cut at 100 % stiffness');
+  check(r.log.maxRpmB < 0.8 * r.b.tripRpm, `B stays well under the overspeed trip (${r.log.maxRpmB.toFixed(0)} rpm)`);
+}
+
+// ---- 5. Slip: hold B, spin A a full turn: B never pushed beyond slip, no stored wind-up
+console.log('Slip');
+{
+  const r = rig({ kind: 0, ratio: 1, reverse: 0, stiff: 60, slip: 30 });
+  r.run(0.2); r.turn(r.mA, 3, 0.05); r.hold(r.mB);
+  r.turn(r.mA, 360, 1.0);
+  const e = r2d(r.pr.ps.err);
+  check(Math.abs(e) <= 30.01, `twist held to the slip angle (${e.toFixed(1)} deg)`);
+  r.letGo(r.mB); r.letGo(r.mA); r.run(1.5);
+  check(Math.abs(r2d(r.mB.theta)) < 30 + 20, `B catches up about the slip angle, no more (B ${r2d(r.mB.theta).toFixed(0)} deg)`);
+}
+
+// ---- 6. Stop on one stops both; enable on one enables both
+console.log('States');
+{
+  const r = rig({ kind: 0 });
+  r.run(0.1);
+  check(r.b.state === 'waiting', 'ENABLE on A enables B');
+  r.a.stop('test stop'); r.run(0.01);
+  check(r.b.state === 'stopped' && /Knob A/.test(r.b.stopReason), 'a stop on A stops B: ' + r.b.stopReason);
+  r.b.enable(); r.run(0.01);
+  check(r.a.state === 'waiting', 'ENABLE on B enables A');
+  r.b.stop(''); r.run(0.01);
+  check(r.a.state === 'disabled', 'STOP on B disables A');
+}
+
+// ---- 7. No torque before a touch, no snap on arming with the knobs misaligned
+console.log('Arming');
+{
+  const r = rig({ kind: 0, ratio: 1, stiff: 100 });
+  r.mB.theta = d2r(120);                               // B far from A when enabled
+  r.run(0.5);
+  check(r.a.out === 0 && r.b.out === 0, 'no torque until a knob is turned');
+  r.turn(r.mA, 3, 0.05); r.letGo(r.mA); r.run(1.0);
+  const moved = Math.abs(r2d(r.mB.theta) - 120);
+  check(moved < 3, `B does not snap to A on arming (moved ${moved.toFixed(1)} deg)`);
+}
+
+// ---- 7b. Ratio, direction or effect changed while linked: B does not jump (found in the browser, 2 Dec)
+console.log('Settings changed mid-session');
+{
+  const r = rig({ kind: 0, ratio: 1, reverse: 0, stiff: 60, slip: 60 });
+  r.run(0.2); r.turn(r.mA, 200, 1.5); r.letGo(r.mA); r.run(1.0);    // A far from zero
+  const b0 = r2d(r.mB.theta);
+  r.a.params.pair.ratio = 4; r.a.params.pair.reverse = 1; r.run(1.0);
+  check(Math.abs(r2d(r.mB.theta) - b0) < 3, `ratio 1 -> 4 reversed: B stays put (moved ${(r2d(r.mB.theta) - b0).toFixed(1)} deg)`);
+  r.turn(r.mA, 360, 2.0); r.run(1.0);
+  const dB = r2d(r.mB.theta) - b0;
+  check(Math.abs(dB + 90) < 10, `then A one turn -> B ${dB.toFixed(0)} deg (want about -90)`);
+  r.a.params.pair.kind = 1; r.run(3.0); r.a.params.pair.kind = 0; const b1 = r2d(r.mB.theta); r.run(1.0);
+  check(Math.abs(r2d(r.mB.theta) - b1) < 3, 'switching to Two-key and back: B stays put');
+}
+
+// ---- 8. Two-key launch
+console.log('Two-key launch');
+function keys(dtB) {
+  const r = rig({ kind: 1, key: 90, window: 0.5, spring: 40 });
+  r.run(0.2); r.turn(r.mA, 2, 0.05); r.letGo(r.mA); r.run(0.8);
+  const turnKey = (m) => { r.turn(m, 100, 0.25); };
+  turnKey(r.mA); if (dtB > 0) r.run(dtB); turnKey(r.mB); r.run(0.3);
+  return r;
+}
+{
+  const r = keys(0.1);
+  check(r.pr.ps.phase === 'launch', `turned 0.35 s apart (window 0.5): ${r.pr.ps.phase} (dt ${r.pr.ps.dt.toFixed(2)} s)`);
+  const a = r2d(r.mA.theta), b = r2d(r.mB.theta);
+  check(a > 85 && a < 96 && b > 85 && b < 96, `both keys sit at the end stop (${a.toFixed(0)}, ${b.toFixed(0)} deg)`);
+  r.letGo(r.mA); r.letGo(r.mB); r.run(1.0);
+  check(r2d(r.mA.theta) > 80, 'after launch the keys stay clicked in when let go');
+  r.turn(r.mA, -100, 0.4); r.turn(r.mB, -100, 0.4); r.letGo(r.mA); r.letGo(r.mB); r.run(1.0);
+  check(r.pr.ps.phase === 'ready', 'turning both back makes it ready again: ' + r.pr.ps.phase);
+  check(r.log.cuts === 0, 'no oscillation cut');
+}
+{
+  const r = keys(0.8);
+  check(r.pr.ps.fails >= 1 && r.pr.ps.launches === 0, `turned 1.05 s apart: failed (fails ${r.pr.ps.fails}, launches ${r.pr.ps.launches})`);
+  r.letGo(r.mA); r.letGo(r.mB); r.run(1.5);
+  const a = r2d(r.mA.theta), b = r2d(r.mB.theta);
+  check(a < 10 && b < 10, `after a fail both keys spring back (${a.toFixed(0)}, ${b.toFixed(0)} deg)`);
+}
+{
+  // let go of a key before it clicks in: it springs back
+  const r = rig({ kind: 1, key: 90, window: 0.5, spring: 40 });
+  r.run(0.2); r.turn(r.mA, 2, 0.05); r.letGo(r.mA); r.run(0.5);
+  r.turn(r.mA, 50, 0.3); r.letGo(r.mA); r.run(1.0);
+  check(r2d(r.mA.theta) < 5, `half-turned key springs back (${r2d(r.mA.theta).toFixed(1)} deg)`);
+}
+
+{
+  // at the 5 % bring-up cap the key spring must still beat the motor's stiction (found in the browser, 2 Dec)
+  for (const spring of [10, 40]) {
+    const r = rig({ kind: 1, key: 90, window: 0.5, spring }, { cap: 5 });
+    r.run(0.2); r.turn(r.mA, 2, 0.05); r.letGo(r.mA); r.run(0.5);
+    r.turn(r.mA, 100, 0.25); r.run(0.8); r.turn(r.mB, 100, 0.25);     // A alone too long: fail
+    r.letGo(r.mA); r.letGo(r.mB); r.run(2.5);
+    const a = r2d(r.mA.theta), b = r2d(r.mB.theta);
+    check(r.pr.ps.fails >= 1 && a < 27 && b < 27 && r.pr.ps.phase === 'ready',
+          `5 % cap, spring ${spring}: after a fail both keys return (${a.toFixed(0)}, ${b.toFixed(0)} deg, ${r.pr.ps.phase})`);
+  }
+}
+
+// ---- 9. Light grip and stiffness sweep: no oscillation cuts
+console.log('Light grip, stiffness 10-100 %, ratios 1-8');
+{
+  let worst = 0;
+  for (const stiff of [10, 60, 100]) for (const ratio of [1, 2, 4, 8]) for (const rev of [0, 1]) {
+    const r = rig({ kind: 0, ratio, reverse: rev, stiff, slip: 45 }, { grip: 0.8 });
+    r.run(0.2); r.turn(r.mA, 3, 0.05);
+    r.turn(r.mA, 200, 0.4); r.letGo(r.mA); r.run(1.0);          // flick and let go
+    r.hold(r.mB); r.turn(r.mA, -60, 0.3); r.letGo(r.mB); r.letGo(r.mA); r.run(1.0);
+    worst += r.log.cuts;
+    if (r.log.cuts) console.log(`    cut: stiff ${stiff} ratio ${ratio} rev ${rev}`);
+  }
+  check(worst === 0, 'no oscillation cut in any combination');
+}
+
+console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
+process.exit(fails ? 1 : 0);

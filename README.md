@@ -1,7 +1,8 @@
 # Haptic Knob Lab
 
 Turn one EtherCAT servo into a programmable force-feedback knob. Turn it by hand and feel notches, end stops,
-springs, honey-thick drag, a coasting flywheel, a safe you can crack by feel, and more. 19 effects, all in a browser page.
+springs, honey-thick drag, a coasting flywheel, a safe you can crack by feel, and more. 19 effects, all in a browser page,
+plus a **Two knob demo** for two servos.
 
 Built and tested on a **STEPPERONLINE A6 Series 750 W EtherCAT servo kit (A6-EC750H2B1-M17)**.
 Parts list: [HARDWARE.md](HARDWARE.md).
@@ -44,6 +45,17 @@ own hand, and learn EtherCAT on an ordinary PC with no PLC.
 
 Every effect has sliders. A **Sing** option makes the motor hum, rising in pitch as an effect nears the torque cap.
 
+### Two knob demo (two servos)
+
+With **exactly two** drives on the cable, the **Two knob demo** links them:
+- **Linked shaft:** turn either knob and the other follows. Set a ratio (a gearbox: one knob turns easily, the
+  other pushes harder) or reverse it (meshed gears). A slip clutch limits the twist.
+- **Two-key launch:** both keys must be turned into their end stops within half a second of each other.
+
+Knob A is drive 1, the first drive on the cable from the PC. Both knobs must be small, round and smooth, and
+everyone at the bench must be able to reach STOP or the mains switch. STOP, a fault or lost frames on either
+drive stops both.
+
 ## Try it without hardware
 
 Download the repo and double-click `app/index.html`. It opens a simulator: a virtual motor you turn with the
@@ -83,7 +95,8 @@ The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem
 - **Speed limits:** the motor may resist at any speed but only push below a set speed; overspeed trip;
   a sustained-oscillation cut.
 - **STOP button or Space bar:** zero torque, power stage off.
-- **Exactly one EtherCAT device** on the cable, or nothing starts. It can never drive a whole machine.
+- **Exactly one EtherCAT device** on the cable (exactly two for the Two knob demo), or nothing starts. It can
+  never drive a whole machine.
 - **Keep the app in front:** if its tab is hidden or the screen stops updating for 0.5 s, the drive stops.
 - **Lost frames, PC stalls, encoder jumps, drive faults:** all stop the drive.
 - **One drive setting changes while it runs:** C06.20 runaway protection is switched off, because a hand turning
@@ -110,6 +123,7 @@ From the `live` folder:
 | `python tools/mock_ecat_test.py` | The real EtherCAT code against a mock: setup order, stage 1 writes nothing, settings recorded and put back, refuses more than one device. |
 | `python tools/parity_test.py` | The Python and JavaScript maths give the same torque every millisecond in 44 scenarios. Needs Node.js (`node` on the PATH, or set `HK_NODE`). |
 | `python tools/delay_study.py` | Every effect with the measured 4 ms link delay: does anything buzz? |
+| `python tools/fake_pair_e2e.py`, `python tools/mock_pair_test.py`, `python tools/pair_parity.py`, `node tools/pair_study.cjs` | The Two knob demo: two fake drives, two mock drives, Python vs JavaScript, and the coupling physics. |
 | Other `*_study.py` / `*_test.py` | Focused checks: strokes, light touch, easing off, flywheel, drone, safe dial, mode change while spinning. |
 
 ## Licence and credit

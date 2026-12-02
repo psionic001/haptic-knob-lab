@@ -1,0 +1,15 @@
+// v0.4.0: runs the pair scenarios in tools/pair_parity.json through engine.js, prints units per ms as JSON.
+const fs = require('fs'), path = require('path');
+const HK = new Function(fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'engine.js'), 'utf8') + '; return HK;')();
+const sc = JSON.parse(fs.readFileSync(path.join(__dirname, 'pair_parity.json'), 'utf8'));
+const out = sc.map(s => {
+  const a = new HK.Controller(), b = new HK.Controller();
+  a.mode = 'pair'; Object.assign(a.params.pair, s.params); a.capPct = s.cap;
+  const pr = new HK.Pair(a, b); const res = [];
+  s.cA.forEach((c, i) => {
+    if (i === s.enableAt) a.enable();
+    const [ua, ub] = pr.tick(c, s.cB[i]); res.push([ua, ub]);
+  });
+  return { res, phase: pr.ps.phase, launches: pr.ps.launches, fails: pr.ps.fails };
+});
+process.stdout.write(JSON.stringify(out));

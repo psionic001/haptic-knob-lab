@@ -129,8 +129,43 @@ def set_realtime():
 
 
 # ---------------------------------------------------------------------------------------------
+class DriveState:
+    """v0.4.0: what the worker tracks for each drive (one, or two in the Two knob demo)."""
+    def __init__(self):
+        self.counts = None
+        self.sw = 0
+        self.fault = 0
+        self.fault_text = ''
+        self.tq = 0
+        self.prev_ds = ''
+        self.sync_count = 0
+        self.over_cap_cycles = 0
+        self.ds = ''
+
+
+def _alias(name):
+    return property(lambda self: getattr(self.dv[0], name), lambda self, v: setattr(self.dv[0], name, v))
+
+
 class Worker:
+    # drive 1's fields keep their old names (the rest of the worker and the tests use them)
+    counts = _alias('counts')
+    sw = _alias('sw')
+    fault = _alias('fault')
+    fault_text = _alias('fault_text')
+    tq = _alias('tq')
+    prev_ds = _alias('prev_ds')
+    sync_count = _alias('sync_count')
+    over_cap_cycles = _alias('over_cap_cycles')
+
     def __init__(self, cmd_q, shm_name, hb, opts):
+        self.dv = [DriveState()]
+        self.pairs = False           # v0.4.0: this session runs the Two knob demo on two drives
+        self.ctl2 = None
+        self.pairc = None
+        self.out2 = dl.pack_out(cw=0, max_vel=1)
+        self.info2 = {}
+        self.hands = None
         self.q = cmd_q
         self.tel = TelemetryBuffer(shm_name)
         self.hb = hb
@@ -238,11 +273,16 @@ class Worker:
             self.event('Window-close handler not installed: %s' % e, 'warn')
 
     # -- recorder -----------------------------------------------------------------------------------
-    def rec_row(self, ok, send_units, gap):
+    def rec_row(self, ok, send_units, gap, send_b=0):
         c = self.ctl
-        self.rec.append((time.perf_counter_ns() // 1000, self.counts if self.counts is not None else 0,
-                         c.theta - c.zero, c.w, send_units, self.sgn() * self.tq, self.sw, 1 if ok else 0,
-                         (gap // 1000) if gap else 0, c.state, hk.to_rpm(c.vt) if c.csv else 0.0))
+        row = (time.perf_counter_ns() // 1000, self.counts if self.counts is not None else 0,
+               c.theta - c.zero, c.w, send_units, self.sgn() * self.tq, self.sw, 1 if ok else 0,
+               (gap // 1000) if gap else 0, c.state, hk.to_rpm(c.vt) if c.csv else 0.0)
+        if self.pairs:       # v0.4.0: knob B
+            c2, d2 = self.ctl2, self.dv[1]
+            row += (d2.counts if d2.counts is not None else 0, c2.theta - c2.zero, c2.w, send_b,
+                    self.sgn(1) * d2.tq, d2.sw, c2.state)
+        self.rec.append(row)
 
     def rec_save(self, seconds, label):
         rows = list(self.rec)[-int(seconds * 1000):]
@@ -252,7 +292,8 @@ class Worker:
         meta = {'label': label, 'mode': c.mode, 'params': c.params.get(c.mode), 'capPct': c.capPct,
                 'stage': self.stage, 'source': 'fake' if self.fake else 'drive', 'reversed': bool(self.units.get('reversed')),
                 'counts_per_rev': self.units['counts_per_rev'], 'tripRpm': c.tripRpm, 'selfRpm': c.selfRpm,
-                'speedLoop': self.speed_loop}
+                'speedLoop': self.speed_loop, 'twoKnob': self.pairs,
+                'reversedB': bool(self.units.get('reversed2')) if self.pairs else None}
         name = datetime.datetime.now().strftime('rec-%Y%m%d-%H%M%S-') + ('FAKE-' if self.fake else '') + label + '.csv'
         os.makedirs(REC_DIR, exist_ok=True)
         path = os.path.join(REC_DIR, name)
@@ -262,10 +303,15 @@ class Worker:
                 with open(path, 'w', encoding='utf-8', newline='') as f:
                     f.write('# ' + json.dumps(meta) + '\n')
                     f.write('t_us,pos_counts,theta_rad,w_rad_s,cmd_units,drive_tq_units,statusword,frame_ok,gap_us,'
-                            'ctl_state,speed_target_rpm\n')
+                            'ctl_state,speed_target_rpm' + (',b_pos_counts,b_theta_rad,b_w_rad_s,b_cmd_units,'
+                                                            'b_drive_tq_units,b_statusword,b_ctl_state'
+                                                            if len(rows[0]) > 11 else '') + '\n')
                     t0 = rows[0][0]
                     for r in rows:
-                        f.write('%d,%d,%.6f,%.5f,%d,%d,%d,%d,%d,%s,%.3f\n' % ((r[0] - t0,) + r[1:]))
+                        line = '%d,%d,%.6f,%.5f,%d,%d,%d,%d,%d,%s,%.3f' % ((r[0] - t0,) + r[1:11])
+                        if len(r) > 11:
+                            line += ',%d,%.6f,%.5f,%d,%d,%d,%s' % r[11:]
+                        f.write(line + '\n')
             except Exception:
                 pass
         threading.Thread(target=write, daemon=True).start()
@@ -282,6 +328,10 @@ class Worker:
         """Zero torque, Controller stopped, power stage off."""
         if self.ctl.state in ('waiting', 'active') or reason:
             self.ctl.stop(reason)
+        if self.ctl2 is not None and (self.ctl2.state in ('waiting', 'active') or reason):
+            self.ctl2.stop(reason)
+        if self.pairc is not None:
+            self.pairc.prevA, self.pairc.prevB = self.ctl.state, self.ctl2.state
         self.drive_target = 'off'
         self.want_ctl_enable = False
         if reason:
@@ -295,26 +345,42 @@ class Worker:
         c.capPct, c.tripRpm, c.selfRpm = old.capPct, old.tripRpm, old.selfRpm
         c.spd = old.spd
         self.ctl = c
+        if self.pairs:
+            self.make_pair()
 
-    def sgn(self):
-        """-1 when 'Reverse direction' is on: the app's angle and torque are the drive's, negated."""
-        return -1 if self.units.get('reversed') else 1
+    def make_pair(self):
+        """v0.4.0: second Controller + Pair. Both knobs run the 'pair' mode only."""
+        cpr = self.ctl.C.COUNTS_PER_REV
+        self.ctl2 = hk.Controller(hk.Const(counts_per_rev=int(cpr)))
+        self.ctl.set_mode('pair')
+        self.ctl2.set_mode('pair')
+        self.pairc = hk.Pair(self.ctl, self.ctl2)
+
+    def sgn(self, k=0):
+        """-1 when 'Reverse direction' is on: the app's angle and torque are the drive's, negated.
+        v0.4.0: knob B (drive 2) has its own setting, 'reversed2'."""
+        return -1 if self.units.get('reversed2' if k else 'reversed') else 1
 
     def save_units(self):
         if not self.fake:
             with open(UNITS_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.units, f, indent=1)
 
-    def cmd_reverse(self, on):
+    def cmd_reverse(self, on, k=0):
         if self.ctl.state in ('waiting', 'active') or self.drive_target == 'on':
             self.event('Press STOP before changing the direction.', 'warn')
             return
-        self.units['reversed'] = bool(on)
+        if k and not self.pairs:
+            return
+        self.units['reversed2' if k else 'reversed'] = bool(on)
         self.save_units()
         self.ctl.stop()
         self.ctl.prevTheta = None          # new angle frame: zero is taken again
-        self.event('Direction set to %s. Turn the knob clockwise: the needle should now go clockwise too.'
-                   % ('REVERSED' if on else 'normal'))
+        if self.ctl2 is not None:
+            self.ctl2.stop()
+            self.ctl2.prevTheta = None
+        self.event('%sDirection set to %s. Turn the knob clockwise: the needle should now go clockwise too.'
+                   % ('Knob B: ' if k else ('Knob A: ' if self.pairs else ''), 'REVERSED' if on else 'normal'))
 
     def compute_vel_limit(self):
         cpr = self.units['counts_per_rev']
@@ -349,11 +415,22 @@ class Worker:
                 self.bus.motor.set_grip(hk.clamp(float(m['grip']), 0.3, 10))
             self.compute_vel_limit()
         elif c == 'mode':
-            ctl.set_mode(m.get('mode'))
+            mid = m.get('mode')
+            if self.pairs and mid != 'pair':
+                self.event('This session is the Two knob demo (two drives): other modes need one drive. '
+                           'Disconnect and connect without "Two knob demo" ticked.', 'warn')
+                return
+            if not self.pairs and mid == 'pair' and self.bus:
+                self.event('The Two knob demo needs two drives: Disconnect, tick "Two knob demo", connect again.', 'warn')
+                return
+            ctl.set_mode(mid)
             if ctl.spinBlock:
                 self.event(ctl.notice, 'warn')
         elif c == 'zero':
-            ctl.set_zero()
+            if self.pairc is not None:
+                self.pairc.set_zero()
+            else:
+                ctl.set_zero()
         elif c == 'resetI':
             ctl.reset_i()
         elif c == 'newNut':
@@ -369,7 +446,7 @@ class Worker:
         elif c == 'hand' and self.fake and self.bus:
             self.cmd_hand(m)
         elif c == 'connect':
-            self.cmd_connect(bool(m.get('fake')), m.get('ifname', ''))
+            self.cmd_connect(bool(m.get('fake')), m.get('ifname', ''), bool(m.get('pair')))
         elif c == 'listen':
             self.cmd_listen(m)
         elif c == 'feel':
@@ -392,7 +469,7 @@ class Worker:
         elif c == 'test' and self.fake and self.bus:
             self.cmd_test(m)
         elif c == 'reverse':
-            self.cmd_reverse(bool(m.get('on')))
+            self.cmd_reverse(bool(m.get('on')), 1 if m.get('knob') == 1 else 0)
         elif c == 'record':
             if self.stage in ('listen', 'feel', 'feel-wait', 'back-wait'):
                 secs = hk.clamp(float(m.get('seconds', 5)), 1, REC_KEEP_S)
@@ -411,7 +488,7 @@ class Worker:
             self.ctl.enable()
             self.event('ENABLE (shadow): the Controller runs, the drive receives nothing.')
         elif self.stage == 'feel':
-            if self.fault:
+            if any(d.fault for d in self.dv):
                 self.event('Drive is in fault. Use Fault reset first.', 'warn')
                 return
             self.drive_target = 'on'
@@ -423,12 +500,13 @@ class Worker:
             self.event('ENABLE needs stage 2 (shadow) or stage 3 (feel).', 'warn')
 
     def cmd_hand(self, m):
-        h = self.hand
+        knob = 1 if (self.pairs and m.get('knob') == 1) else 0
+        h = self.hands[knob] if self.pairs else self.hand
         now = time.perf_counter()
         held = bool(m.get('held'))
         tgt = float(m.get('target', 0.0))
-        motor = self.bus.motor
-        k = self.hand_k()                      # screen angles -> fake motor angles
+        motor = self.bus.motors[knob] if self.pairs else self.bus.motor
+        k = self.hand_k(knob)                  # screen angles -> fake motor angles
         if held and not h['held']:
             h['from'] = h['to'] = k * motor.theta
             h['w'] = 0.0
@@ -443,44 +521,61 @@ class Worker:
         if not held:
             motor.hand['targetW'] = 0.0
 
-    def hand_k(self):
-        return self.sgn() * getattr(self.bus, 'hw_sign', 1)
+    def hand_k(self, knob=0):
+        return self.sgn(knob) * getattr(self.bus, 'hw_sign', 1)
 
     def step_hand(self):
         if not (self.fake and self.bus):
             return
-        h, motor = self.hand, self.bus.motor
-        motor.MAX_HAND = max(0.06, 0.95 * self.ctl.cap_nm())
-        if h['held']:
-            f = hk.clamp((time.perf_counter() - h['t0']) / h['dt'], 0, 1)
-            k = self.hand_k()
-            motor.hand['target'] = k * hk.lerp(h['from'], h['to'], f)
-            motor.hand['targetW'] = k * h['w'] if f < 1 else 0.0
+        pairs = [(self.hand, self.bus.motor, 0)] if not self.pairs else \
+            [(self.hands[i], self.bus.motors[i], i) for i in (0, 1)]
+        for h, motor, knob in pairs:
+            motor.MAX_HAND = max(0.06, 0.95 * self.ctl.cap_nm())
+            if h['held']:
+                f = hk.clamp((time.perf_counter() - h['t0']) / h['dt'], 0, 1)
+                k = self.hand_k(knob)
+                motor.hand['target'] = k * hk.lerp(h['from'], h['to'], f)
+                motor.hand['targetW'] = k * h['w'] if f < 1 else 0.0
 
     def cmd_test(self, m):
         what = m.get('what')
         if what == 'fault':
-            self.bus.inject_fault()
+            if self.pairs:
+                self.bus.inject_fault(panel=int(m.get('panel', 0x060)), k=1 if m.get('knob', 1) == 1 else 0)
+            else:
+                self.bus.inject_fault()
         elif what == 'drop':
             self.bus.drop_frames = int(m.get('n', 5))
         elif what == 'stall':
             self.bus.stall_ms = int(m.get('ms', 30))
         self.event('Fake-drive test: %s' % what)
 
-    def cmd_connect(self, fake, ifname):
+    def cmd_connect(self, fake, ifname, pair=False):
         if self.stage != 'off':
             return
         try:
             if fake:
-                self.bus = dl.FakeBus(counts_per_rev=int(self.opts.get('fake_cpr', 131072)),
-                                      reversed_hw=bool(self.opts.get('fake_reversed')))
+                cls = dl.FakePairBus if pair else dl.FakeBus
+                self.bus = cls(counts_per_rev=int(self.opts.get('fake_cpr', 131072)),
+                               reversed_hw=bool(self.opts.get('fake_reversed')))
             else:
                 if not ifname:
                     raise RuntimeError('Choose the EtherCAT network adapter first.')
-                self.bus = dl.EcatBus(ifname)
+                self.bus = dl.EcatBus(ifname, n_drives=2 if pair else 1)
             self.fake = fake
+            # v0.4.0 Two knob demo: a second drive state and Controller, both knobs in the 'pair' mode
+            self.pairs = bool(pair)
+            self.dv = [DriveState()] + ([DriveState()] if pair else [])
+            self.ctl2 = self.pairc = None
+            if pair:
+                self.make_pair()
+            else:
+                if self.ctl.mode == 'pair':
+                    self.ctl.set_mode('free')
+            self.hands = [{'held': False, 'from': 0.0, 'to': 0.0, 't0': 0.0, 'dt': 0.016, 'w': 0.0} for _ in (0, 1)]
             if fake:   # the fake drive never inherits (or overwrites) the real drive's saved units/direction
-                self.units = {'counts_per_rev': 131072, 'verified': False, 'note': 'fake drive'}
+                self.units = {'counts_per_rev': 131072, 'verified': bool(pair), 'note': 'fake drive'}
+                # (v0.4.0: the one-turn check is a one-drive step; the fake pair's resolution is known)
                 if self.ctl.C.COUNTS_PER_REV != 131072:
                     self.rebuild_controller(131072)
             self.ctl.stop()
@@ -492,9 +587,13 @@ class Worker:
             self.hand = {'held': False, 'from': 0.0, 'to': 0.0, 't0': 0.0, 'dt': 0.016, 'w': 0.0}
             ident = self.bus.open()
             self.info = self.bus.read_info()
+            self.info2 = self.bus.read_info(1) if pair else {}
             self.stage = 'look'
             self.compute_vel_limit()
             self.event('Stage 1 (look): connected to %s "%s". Reading only.' % (self.bus.kind, ident.get('name')))
+            if pair:
+                self.event('Two knob demo: knob A = drive 1 (first on the cable from the PC), knob B = drive 2. '
+                           'Both use %d counts per turn.' % self.units['counts_per_rev'])
             self.alert = ''
             self.pending = []
             if not self.fake:
@@ -505,6 +604,8 @@ class Worker:
                     self.alert = 'An earlier session did not put drive settings back: ' + txt + '.'
                     self.event(self.alert + ' Press "Put back drive settings".', 'error')
             c620 = self.info.get('C06.20 runaway protection')
+            if pair and self.info2.get('C06.20 runaway protection') == 1:
+                c620 = 1
             if c620 == 1 and not self.fake:
                 self.event('C06.20 runaway protection is ON. Stage 2 turns it off while the app runs '
                            '(the drive stores this, so your setting is recorded first) and Disconnect puts it back, '
@@ -525,6 +626,10 @@ class Worker:
             # v0.2.15 speed mode: the drive's own speed loop does Drag, Non-Newtonian and Learn PID's D.
             sl = (m or {}).get('speedLoop') or {}
             speed = None
+            if self.pairs and (sl.get('on') or (m or {}).get('torqueFilterHz')):
+                self.event('Two knob demo: speed mode and the torque-filter test are off for this session.', 'warn')
+                sl = {}
+                m = dict(m or {}, torqueFilterHz=None)
             if sl.get('on'):
                 hz = hk.clamp(float(sl.get('hz') or 25), 5, 50)
                 speed = {'gain_units': int(round(hz * 10))}
@@ -553,6 +658,10 @@ class Worker:
             self.drive_target = 'off'
             self.ctl.stop()
             self.ctl.prevTheta = None
+            if self.ctl2 is not None:
+                self.ctl2.stop()
+                self.ctl2.prevTheta = None
+                self.pairc.prevA, self.pairc.prevB = self.ctl.state, self.ctl2.state
             self.healthy_since = time.perf_counter()
             self.last_cycle_ns = None
             self.next_ns = time.perf_counter_ns() + PERIOD_NS
@@ -586,8 +695,7 @@ class Worker:
             for g in gates:
                 self.event('Not yet: ' + g, 'warn')
             return
-        self.ctl.stop()
-        self.drive_target = 'off'
+        self.stop_all('')
         self.bus.request_state(op=True)
         self.feel_t0 = time.perf_counter()
         self.stage = 'feel-wait'
@@ -604,7 +712,7 @@ class Worker:
         if self.stage not in ('feel', 'feel-wait', 'listen'):
             self.event('Fault reset needs stage 3.', 'warn')
             return
-        if dl.cia402_state(self.sw) != 'Fault':
+        if not any(dl.cia402_state(d.sw) == 'Fault' for d in self.dv):
             self.event('No fault to reset.')
             return
         self.drive_target = 'off'
@@ -632,7 +740,11 @@ class Worker:
         if self.ctl.state in ('waiting', 'active'):
             self.event('Stop the Controller before changing units.', 'warn')
             return
+        if self.pairs:
+            self.event('Run the one-turn units check with one drive (normal session), not the Two knob demo.', 'warn')
+            return
         self.units = {'counts_per_rev': best, 'verified': True, 'reversed': bool(self.units.get('reversed')),
+                      'reversed2': bool(self.units.get('reversed2')),
                       'measured_per_turn': round(per, 1),
                       'turns': turns, 'direction': 'clockwise=+' if (delta > 0) else 'clockwise=-?',
                       'raw_delta': delta, 'date': datetime.datetime.now().isoformat(timespec='seconds'),
@@ -662,13 +774,20 @@ class Worker:
         self.stage = 'off'
         gc.enable()
 
+    def xchg(self, outs):
+        """v0.4.0: one frame. outs = [drive 1] or [drive 1, drive 2]. Returns (inputs list, ok, dc)."""
+        if self.pairs:
+            return self.bus.exchange_all(outs)
+        inp, ok, dc = self.bus.exchange(outs[0])
+        return [inp], ok, dc
+
     def safe_ramp_down(self):
         """Zero torque and power stage off, keeping frames flowing for 60 ms."""
-        self.ctl.stop()
+        self.stop_all('')
         try:
             for i in range(60):
                 cw = dl.CW_SHUTDOWN if i < 50 else dl.CW_DISABLE_VOLTAGE
-                self.bus.exchange(dl.pack_out(cw=cw, target_pos=self.counts or 0, max_vel=self.vel_limit))
+                self.xchg([dl.pack_out(cw=cw, target_pos=d.counts or 0, max_vel=self.vel_limit) for d in self.dv])
                 time.sleep(0.001)
         except Exception:
             pass
@@ -680,10 +799,10 @@ class Worker:
         bus = self.bus
         if bus is None:
             return
-        self.ctl.stop()
-        self.drive_target = 'off'
+        self.stop_all('')
         self.want_ctl_enable = False
-        cpos = self.counts or 0
+        cposs = [d.counts or 0 for d in self.dv]
+        dss = ['?'] * len(self.dv)
         ds, settled, phase, n = '?', 0, 'disable', 0
         t_end = time.perf_counter() + 1.5
         while time.perf_counter() < t_end:
@@ -692,19 +811,24 @@ class Worker:
             if now - self.next_ns > 5 * PERIOD_NS:
                 self.next_ns = now + PERIOD_NS
             n += 1
-            off = ds in ('Switch on disabled', 'Not ready', 'Fault')
-            cw = dl.CW_DISABLE_VOLTAGE if (off or phase != 'disable' or ds == 'Ready to switch on')                 else dl.CW_SHUTDOWN
+            outs = []
+            for k, dsk in enumerate(dss):
+                off = dsk in ('Switch on disabled', 'Not ready', 'Fault')
+                cw = dl.CW_DISABLE_VOLTAGE if (off or phase != 'disable' or dsk == 'Ready to switch on')                     else dl.CW_SHUTDOWN
+                outs.append(self.build_out(0, cposs[k], cw))
             try:
-                inp, ok, dc = bus.exchange(self.build_out(0, cpos, cw))
+                inps, ok, dc = self.xchg(outs)
             except Exception:
-                inp, ok, dc = None, False, 0
+                inps, ok, dc = None, False, 0
             self.dc_lock(0 if (self.fake or not ok) else dc)
             if ok:
-                d = dl.unpack_in(inp)
-                self.sw, self.counts = d['sw'], d['pos']
-                ds = dl.cia402_state(d['sw'])
+                for k, inp in enumerate(inps):
+                    d = dl.unpack_in(inp)
+                    self.dv[k].sw, self.dv[k].counts = d['sw'], d['pos']
+                    dss[k] = dl.cia402_state(d['sw'])
+            ds = dss[0] if all(x == dss[0] for x in dss) else ' / '.join(dss)
             if phase == 'disable':
-                settled = settled + 1 if (ok and ds in ('Switch on disabled', 'Not ready', 'Fault')) else 0
+                settled = settled + 1 if (ok and all(x in ('Switch on disabled', 'Not ready', 'Fault') for x in dss)) else 0
                 if settled >= 50:
                     phase = 'leave'
                     try:
@@ -741,11 +865,15 @@ class Worker:
                 self.event('Close: %s' % e, 'warn')
         self.bus = None
         self.fake = False
+        self.pairs = False            # v0.4.0: back to a one-drive Worker
+        self.ctl2 = self.pairc = None
+        self.dv = [self.dv[0]]
         self.info = {}
         self.speed_loop = None
         self.ctl.set_speed_loop(None)
         self.torque_filter_hz = None
         self.counts = None
+        self.info2 = {}
         self.units = load_units()
         if self.ctl.C.COUNTS_PER_REV != self.units['counts_per_rev']:
             self.rebuild_controller(self.units['counts_per_rev'])
@@ -781,6 +909,21 @@ class Worker:
                 self.ctl.zero = th
                 self.ctl.prevTheta = th
         self.sw, self.fault = sw, fault
+        if self.pairs:
+            try:
+                pos2, sw2, fault2 = self.bus.read_position(1)
+            except Exception as e:
+                self.event('Read failed (drive 2): %s' % e, 'error')
+                self.cmd_disconnect()
+                return
+            d2, c2 = self.dv[1], self.ctl2
+            if pos2 is not None:
+                d2.counts = pos2
+                th2 = self.sgn(1) * pos2 * hk.TAU / self.units['counts_per_rev']
+                c2.theta, c2.w = th2, 0.0
+                if c2.prevTheta is None:
+                    c2.zero = c2.prevTheta = th2
+            d2.sw, d2.fault = sw2, fault2
 
     # -- stages 2 and 3: the 1 kHz cycle ---------------------------------------------------------------
     def wait_next(self):
@@ -822,22 +965,25 @@ class Worker:
             return
         self.step_hand()
 
+        outs = [self.out, self.out2] if self.pairs else [self.out]
         try:
-            inp, ok, dc = self.bus.exchange(self.out)
+            inps, ok, dc = self.xchg(outs)
         except Exception as e:
             self.event('EtherCAT exchange error: %s' % e, 'error')
-            ok, inp, dc = False, None, 0
+            ok, inps, dc = False, None, 0
         if self.fake:
             dc = 0              # the fake drive has no DC clock to lock to
         self.dc_lock(dc if ok else 0)
 
         ctl = self.ctl
+        ctls = [ctl, self.ctl2] if self.pairs else [ctl]
         stage = self.stage
+        enabled = any(c.state in ('waiting', 'active') for c in ctls)
         if not ok:
             self.bad_wkc += 1
             self.lost_total += 1
             self.healthy_since = None
-            if self.bad_wkc >= 3 and (ctl.state in ('waiting', 'active') or self.drive_target == 'on'):
+            if self.bad_wkc >= 3 and (enabled or self.drive_target == 'on'):
                 self.stop_all('EtherCAT frames lost (%d in a row)' % self.bad_wkc)
             if self.bad_wkc in (1, 1000, 10000):
                 self.event('EtherCAT frames lost: %d in a row so far (stage %s)' % (self.bad_wkc, stage),
@@ -851,54 +997,61 @@ class Worker:
         missed = self.bad_wkc
         self.bad_wkc = 0
 
-        d = dl.unpack_in(inp)
-        step = 0 if self.counts is None else d['pos'] - self.counts
-        jump = abs(step) > self.units['counts_per_rev'] * 0.1
-        self.counts, self.sw, self.tq = d['pos'], d['sw'], d['tq']
-        ds = dl.cia402_state(self.sw)
+        ds_all = []
+        dd = []
+        stalled = gap is not None and gap > 2.5 * PERIOD_NS
+        for k, inp in enumerate(inps):
+            dv, c = self.dv[k], ctls[k]
+            name = ('Drive %d ' % (k + 1)) if self.pairs else ''
+            d = dl.unpack_in(inp)
+            dd.append(d)
+            step = 0 if dv.counts is None else d['pos'] - dv.counts
+            jump = abs(step) > self.units['counts_per_rev'] * 0.1
+            dv.counts, dv.sw, dv.tq = d['pos'], d['sw'], d['tq']
+            dv.ds = dl.cia402_state(dv.sw)
+            ds_all.append(dv.ds)
+            th_now = self.sgn(k) * d['pos'] * hk.TAU / c.C.COUNTS_PER_REV
+            if stalled and c.prevTheta is not None:   # don't read the stall as a burst of speed
+                c.prevTheta = th_now
+            if jump:
+                self.stop_all('%sEncoder jump of %d counts in one cycle' % (name, step))
+            # After lost frames this position is (missed+1) cycles newer than the last one the Controller
+            # saw. Spread the step so the speed reading doesn't jump (18 Nov: one lost frame gave a kick).
+            if missed and c.prevTheta is not None and not jump and not stalled:
+                c.prevTheta = th_now - (th_now - c.prevTheta) / (missed + 1)
+            # Faults
+            if d['fault'] or dv.ds == 'Fault':
+                if not dv.fault:
+                    dv.fault = d['fault'] or 1
+                    panel = None
+                    raw = self.bus.sdo_read(0x203F, 0, k) if self.pairs else self.bus.sdo_read(0x203F, 0)
+                    if raw:
+                        panel = struct.unpack('<I', raw[:4].ljust(4, b'\x00'))[0]
+                    dv.fault_text = dl.describe_fault(d['fault'], panel)
+                    self.stop_all('%sDrive fault: %s' % (name, dv.fault_text))
+                    if dv.fault_text.startswith('Er06.0'):
+                        self.event('Er06.0 = runaway protection tripped. For the C06.20 test this means the app DOES need '
+                                   'C06.20 off. Power cycle the drive to clear it, and note which mode and what you did.',
+                                   'error')
+            else:
+                if dv.fault:
+                    self.event('%sDrive fault cleared.' % name)
+                dv.fault, dv.fault_text = 0, ''
+        ds = ds_all[0]
 
         # PC stalls
-        if gap is not None and gap > 2.5 * PERIOD_NS:
+        if stalled:
             self.overruns += 1
             self.healthy_since = None
-            if ctl.prevTheta is not None:      # don't read the stall as a burst of speed
-                ctl.prevTheta = self.sgn() * d['pos'] * hk.TAU / ctl.C.COUNTS_PER_REV
             if gap > 20 * PERIOD_NS:
                 self.stalls += 1
-                if ctl.state in ('waiting', 'active') or self.drive_target == 'on':
+                if any(c.state in ('waiting', 'active') for c in ctls) or self.drive_target == 'on':
                     self.stop_all('PC loop stalled for %d ms' % (gap // 1_000_000))
         elif self.healthy_since is None:
             self.healthy_since = time.perf_counter()
 
-        if jump:
-            self.stop_all('Encoder jump of %d counts in one cycle' % step)
-        # After lost frames this position is (missed+1) cycles newer than the last one the Controller
-        # saw. Spread the step so the speed reading doesn't jump (18 Nov: one lost frame gave a kick).
-        if missed and ctl.prevTheta is not None and not jump:
-            th_now = self.sgn() * d['pos'] * hk.TAU / ctl.C.COUNTS_PER_REV
-            ctl.prevTheta = th_now - (th_now - ctl.prevTheta) / (missed + 1)
-
-        # Faults
-        if d['fault'] or ds == 'Fault':
-            if not self.fault:
-                self.fault = d['fault'] or 1
-                panel = None
-                raw = self.bus.sdo_read(0x203F, 0)
-                if raw:
-                    panel = struct.unpack('<I', raw[:4].ljust(4, b'\x00'))[0]
-                self.fault_text = dl.describe_fault(d['fault'], panel)
-                self.stop_all('Drive fault: ' + self.fault_text)
-                if self.fault_text.startswith('Er06.0'):
-                    self.event('Er06.0 = runaway protection tripped. For the C06.20 test this means the app DOES need '
-                               'C06.20 off. Power cycle the drive to clear it, and note which mode and what you did.',
-                               'error')
-        else:
-            if self.fault:
-                self.event('Drive fault cleared.')
-            self.fault, self.fault_text = 0, ''
-
         # Screen heartbeat
-        if (ctl.state in ('waiting', 'active') or self.drive_target == 'on') and \
+        if (any(c.state in ('waiting', 'active') for c in ctls) or self.drive_target == 'on') and \
                 time.perf_counter() - self.hb.value > HB_TIMEOUT_S:
             self.stop_all('Lost contact with the screen')
 
@@ -912,7 +1065,8 @@ class Worker:
             if stage == 'feel-wait':
                 if self.al_code == 8:
                     self.stage = stage = 'feel'
-                    self.event('Stage 3 (feel): drive in OP, power stage off. Press ENABLE when ready.')
+                    self.event('Stage 3 (feel): drive%s in OP, power stage off. Press ENABLE when ready.'
+                               % ('s' if self.pairs else ''))
                 elif time.perf_counter() - self.feel_t0 > 3:
                     self.bus.request_state(op=False)
                     self.stage = stage = 'listen'
@@ -928,33 +1082,52 @@ class Worker:
         if stage == 'back-wait':
             self.disable_ms -= 1
 
-        # Drive left Operation enabled by itself
-        if self.prev_ds == 'Operation enabled' and ds != 'Operation enabled' and self.drive_target == 'on':
-            extra = ''
-            try:
-                e1 = dl.decode_value(self.bus.sdo_read(0x603F, 0), '<H')
-                e2 = dl.decode_value(self.bus.sdo_read(0x203F, 0), '<I')
-                e3 = dl.decode_value(self.bus.sdo_read(0x6041, 0), '<H')
-                extra = ', 603Fh=%s, 203Fh=%s, 6041h by SDO=%s' % (
-                    hex(e1) if e1 is not None else '?', hex(e2) if e2 is not None else '?',
-                    ('0x%04X %s' % (e3, dl.cia402_state(e3))) if e3 is not None else '?')
-            except Exception:
-                pass
-            self.stop_all('Drive switched off by itself (%s, statusword 0x%04X, AL %s%s)'
-                          % (ds, self.sw, self.al_state, extra))
-        self.prev_ds = ds
+        # A drive left Operation enabled by itself
+        for k, dv in enumerate(self.dv):
+            if dv.prev_ds == 'Operation enabled' and dv.ds != 'Operation enabled' and self.drive_target == 'on':
+                extra = ''
+                try:
+                    e1 = dl.decode_value(self.bus.sdo_read(0x603F, 0, k) if self.pairs else self.bus.sdo_read(0x603F, 0), '<H')
+                    e2 = dl.decode_value(self.bus.sdo_read(0x203F, 0, k) if self.pairs else self.bus.sdo_read(0x203F, 0), '<I')
+                    e3 = dl.decode_value(self.bus.sdo_read(0x6041, 0, k) if self.pairs else self.bus.sdo_read(0x6041, 0), '<H')
+                    extra = ', 603Fh=%s, 203Fh=%s, 6041h by SDO=%s' % (
+                        hex(e1) if e1 is not None else '?', hex(e2) if e2 is not None else '?',
+                        ('0x%04X %s' % (e3, dl.cia402_state(e3))) if e3 is not None else '?')
+                except Exception:
+                    pass
+                self.stop_all('%sDrive switched off by itself (%s, statusword 0x%04X, AL %s%s)'
+                              % (('Drive %d: ' % (k + 1)) if self.pairs else '', dv.ds, dv.sw, self.al_state, extra))
+            dv.prev_ds = dv.ds
 
-        # Controller (runs in stage 2 as a shadow, drives the motor in stage 3)
-        st0, note0, nu0 = ctl.state, ctl.notice, ctl.noticeUntil
-        units = ctl.tick(self.sgn() * d['pos'])          # the Controller works in the app's frame
-        if st0 in ('waiting', 'active') and ctl.state not in ('waiting', 'active') and ctl.stopReason:
-            self.event('STOP (app): ' + ctl.stopReason, 'warn')
-            self.blackbox(ctl.stopReason)
-        elif ctl.notice and (ctl.notice != note0 or ctl.noticeUntil != nu0):
-            # v0.3.1: every alert is logged (a repeat too), and a torque cut saves the last 3 s to look at
-            self.event(ctl.notice, 'warn')
-            if 'oscillation' in ctl.notice or 'Crashed' in ctl.notice:
-                self.blackbox(ctl.notice)
+        # Controller(s) (run in stage 2 as a shadow, drive the motor(s) in stage 3)
+        before = [(c.state, c.notice, c.noticeUntil) for c in ctls]
+        if self.pairs:
+            units_l = list(self.pairc.tick(self.sgn(0) * dd[0]['pos'], self.sgn(1) * dd[1]['pos']))
+        else:
+            units_l = [ctl.tick(self.sgn() * dd[0]['pos'])]          # the Controller works in the app's frame
+        for k, c in enumerate(ctls):
+            st0, note0, nu0 = before[k]
+            tag = ('Knob %s: ' % 'AB'[k]) if self.pairs else ''
+            if st0 in ('waiting', 'active') and c.state not in ('waiting', 'active') and c.stopReason:
+                if not (self.pairs and c.stopReason.startswith('Knob ')):     # the other knob's stop, logged once
+                    self.event('STOP (app): ' + tag + c.stopReason, 'warn')
+                    self.blackbox(c.stopReason)
+            elif c.notice and (c.notice != note0 or c.noticeUntil != nu0):
+                # v0.3.1: every alert is logged (a repeat too), and a torque cut saves the last 3 s to look at
+                self.event(tag + c.notice, 'warn')
+                if 'oscillation' in c.notice or 'Crashed' in c.notice:
+                    self.blackbox(c.notice)
+        if self.pairs:
+            ps = self.pairc.ps
+            key = (ps.phase, ps.launches, ps.fails)
+            prev = getattr(self, 'pair_prev', None)
+            if prev is not None and key != prev:
+                if ps.launches != prev[1]:
+                    self.event('Two-key launch: LAUNCH (keys %.2f s apart)' % ps.dt)
+                elif ps.fails != prev[2]:
+                    self.event('Two-key launch: FAILED (%s)' % ('keys %.2f s apart' % ps.dt if ps.dt >= 0
+                                                                 else 'the other key was not turned in time'), 'warn')
+            self.pair_prev = key
         # v0.3.5: Safe Dial progress in the event log, so a bench failure shows which step went wrong
         if ctl.mode == 'safe':
             s = ctl.st
@@ -980,41 +1153,57 @@ class Worker:
         if ctl.state in ('stopped', 'disabled') and self.drive_target == 'on' and not self.want_ctl_enable:
             self.drive_target = 'off'
 
-        # Enable sequence
-        cw = self.idle_cw()
+        # Enable sequence (each drive through its own CiA402 states; the Controllers start when ALL are enabled)
+        cws = []
+        for k, dv in enumerate(self.dv):
+            cw = self.idle_cw()
+            if self.reset_cycles > 0:
+                cw = dl.CW_FAULT_RESET if self.reset_cycles > 20 else dl.CW_DISABLE_VOLTAGE
+            elif stage == 'feel' and self.drive_target == 'on':
+                if dv.ds == 'Switch on disabled':
+                    cw = dl.CW_SHUTDOWN
+                elif dv.ds == 'Ready to switch on':
+                    cw = dl.CW_SWITCH_ON
+                elif dv.ds == 'Switched on':
+                    dv.sync_count += 1
+                    cw = dl.CW_SWITCH_ON if dv.sync_count < 20 else dl.CW_ENABLE_OP
+                elif dv.ds == 'Operation enabled':
+                    cw = dl.CW_ENABLE_OP
+            cws.append(cw)
         if self.reset_cycles > 0:
             self.reset_cycles -= 1
-            cw = dl.CW_FAULT_RESET if self.reset_cycles > 20 else dl.CW_DISABLE_VOLTAGE
         elif stage == 'feel' and self.drive_target == 'on':
-            if ds == 'Switch on disabled':
-                cw = dl.CW_SHUTDOWN
-            elif ds == 'Ready to switch on':
-                cw = dl.CW_SWITCH_ON
-            elif ds == 'Switched on':
-                self.sync_count += 1
-                cw = dl.CW_SWITCH_ON if self.sync_count < 20 else dl.CW_ENABLE_OP
-            elif ds == 'Operation enabled':
-                cw = dl.CW_ENABLE_OP
-                if self.want_ctl_enable:
-                    self.want_ctl_enable = False
-                    ctl.enable()
-                    self.event('Drive enabled. Turn the knob by hand to start.')
+            if self.want_ctl_enable and all(x == 'Operation enabled' for x in ds_all):
+                self.want_ctl_enable = False
+                ctl.enable()                       # the Pair enables knob B with it
+                self.event('Drive%s enabled. Turn %s by hand to start.'
+                           % (('s', 'either knob') if self.pairs else ('', 'the knob')))
             if self.want_ctl_enable and time.perf_counter() - self.enable_t0 > 1.5:
-                self.stop_all('Drive did not enable within 1.5 s (state: %s)' % ds)
-                cw = dl.CW_SHUTDOWN
+                self.stop_all('Drive%s did not enable within 1.5 s (state: %s)'
+                              % ('s' if self.pairs else '', ' / '.join(ds_all)))
+                cws = [dl.CW_SHUTDOWN] * len(self.dv)
 
         # Torque above cap (drive-reported)
-        if stage == 'feel' and ds == 'Operation enabled' and abs(self.tq) > ctl.cap_units() + 30:
-            self.over_cap_cycles += 1
-            if self.over_cap_cycles > 20:
-                self.stop_all('Drive torque %.1f %% is above the cap' % (self.tq / 10))
-        else:
-            self.over_cap_cycles = 0
+        for k, dv in enumerate(self.dv):
+            if stage == 'feel' and dv.ds == 'Operation enabled' and abs(dv.tq) > ctls[k].cap_units() + 30:
+                dv.over_cap_cycles += 1
+                if dv.over_cap_cycles > 20:
+                    self.stop_all('%sDrive torque %.1f %% is above the cap'
+                                  % (('Drive %d: ' % (k + 1)) if self.pairs else '', dv.tq / 10))
+            else:
+                dv.over_cap_cycles = 0
 
-        live = (stage == 'feel' and ds == 'Operation enabled' and self.drive_target == 'on'
-                and ctl.state == 'active')
-        send = units if live else 0
-        csv = live and ctl.csv
+        sends = []
+        for k, c in enumerate(ctls):
+            live = (stage == 'feel' and ds_all[k] == 'Operation enabled' and self.drive_target == 'on'
+                    and c.state == 'active')
+            if self.pairs:      # both knobs or neither: torque only while BOTH drives are enabled and both armed
+                live = live and all(x == 'Operation enabled' for x in ds_all) and all(x.state == 'active' for x in ctls)
+            sends.append(units_l[k] if live else 0)
+        send = sends[0]
+        live = sends[0] != 0 or (stage == 'feel' and ds == 'Operation enabled' and self.drive_target == 'on'
+                                 and ctl.state == 'active')
+        csv = live and ctl.csv and not self.pairs
         # v0.2.15 speed mode guard: in Drag and Non-Newtonian the drive must only ever resist. If it pushes
         # the knob along its motion for 50 ms (wrong speed scaling, or the drive's loop misbehaving): stop.
         # It also stops if the drive's resistance is clearly not what the app asked for: missing while the
@@ -1044,10 +1233,12 @@ class Worker:
             self.csv_push = max(0, self.csv_push - 1)
         if csv:
             vt_units = int(round(self.sgn() * ctl.vt * self.units['counts_per_rev'] / hk.TAU))
-            self.out = self.build_out(0, d['pos'], cw, vt_units=vt_units)
+            self.out = self.build_out(0, dd[0]['pos'], cws[0], vt_units=vt_units)
         else:
-            self.out = self.build_out(self.sgn() * send, d['pos'], cw)   # back to the drive's frame
-        self.rec_row(True, send, gap)
+            self.out = self.build_out(self.sgn() * send, dd[0]['pos'], cws[0])   # back to the drive's frame
+        if self.pairs:
+            self.out2 = self.build_out(self.sgn(1) * sends[1], dd[1]['pos'], cws[1], ctl_k=self.ctl2)
+        self.rec_row(True, send, gap, sends[1] if self.pairs else 0)
         self.rec_tick()
 
     def rec_tick(self):
@@ -1060,8 +1251,8 @@ class Worker:
     def idle_cw(self):
         return dl.CW_SHUTDOWN if self.stage in ('feel', 'back-wait') else dl.CW_DISABLE_VOLTAGE
 
-    def build_out(self, torque_units, pos, cw, vt_units=None):
-        cu = self.ctl.cap_units()
+    def build_out(self, torque_units, pos, cw, vt_units=None, ctl_k=None):
+        cu = (ctl_k or self.ctl).cap_units()
         if vt_units is not None:     # v0.2.15 speed mode: target speed, torque limited to the cap as always
             return dl.pack_out(cw=cw, target_pos=pos, target_vel=vt_units, torque=0, mode=dl.MODE_CSV,
                                max_vel=self.vel_limit, tlim_pos=cu, tlim_neg=cu)
@@ -1098,7 +1289,20 @@ class Worker:
             'speedLoop': self.speed_loop, 'csv': bool(ctl.csv), 'capUnits': ctl.cap_units(), 'capUnlocked': ctl.capUnlocked,
             'torqueFilterHz': self.torque_filter_hz, 'speedTargetRpm': hk.to_rpm(ctl.vt),
             'speedDamping': ctl.spdD,
+            'twoKnob': self.pairs,
         })
+        if self.pairs:
+            c2, d2 = self.ctl2, self.dv[1]
+            snap['b'] = c2.snapshot()
+            snap['b'].update({'counts': d2.counts, 'info': self.info2,
+                              'drive': {'sw': d2.sw, 'state': dl.cia402_state(d2.sw) if self.bus else '',
+                                        'fault': d2.fault, 'faultText': d2.fault_text,
+                                        'torquePct': self.sgn(1) * d2.tq / 10},
+                              'fakeMotor': self.bus.motors[1].theta if (self.fake and self.bus) else None,
+                              'hand': ({'held': self.bus.motors[1].hand['held'],
+                                        'target': self.hand_k(1) * self.bus.motors[1].hand['target']}
+                                       if (self.fake and self.bus) else None)})
+            snap['pair'] = self.pairc.snapshot()
         self.tel.write(json.dumps(snap).encode())
 
     # -- main loop --------------------------------------------------------------------------------------

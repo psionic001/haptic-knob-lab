@@ -29,6 +29,12 @@ Other versions of the same kit, not tested with this app:
 | 1 | Mains supply to the drive | Have it wired by a licensed electrician. |
 | 1 | 3D-printed motor bracket (80 mm flange) and knob | Printed in ASA. |
 
+### For the Two knob demo
+
+A second kit, bracket and knob, and a short Ethernet cable from drive 1's EtherCAT OUT port to drive 2's IN port.
+Exactly two drives on the cable; knob A is drive 1, the one nearest the PC. Use a small, round, smooth knob on
+each shaft.
+
 ## 3D printing
 
 Files in [`3D-print-files/`](3D-print-files/): `Motor bracket (80 mm flange).STEP` and `Knob.STEP`.

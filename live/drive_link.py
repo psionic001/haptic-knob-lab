@@ -179,8 +179,25 @@ def save_ledger(d, path=None):
     os.replace(tmp, path)
 
 
-def ledger_key(index, sub):
-    return '%04X:%02X' % (index, sub)
+def ledger_key(index, sub, k=0):
+    """Drive 1 keeps the original key format; v0.4.0 two-knob sessions prefix drive 2's keys with '2/'."""
+    base = '%04X:%02X' % (index, sub)
+    return base if k == 0 else '%d/%s' % (k + 1, base)
+
+
+def parse_ledger_key(key):
+    """-> (k, index, sub, base key)"""
+    k = 0
+    if '/' in key:
+        pre, key = key.split('/', 1)
+        k = int(pre) - 1
+    i, sub = (int(x, 16) for x in key.split(':'))
+    return k, i, sub, key
+
+
+def change_name(key):
+    k, _, _, base = parse_ledger_key(key)
+    return ('Drive %d ' % (k + 1) if k else '') + CHANGE_NAMES.get(base, base)
 
 
 CHANGE_NAMES = {'2006:21': 'C06.20 runaway protection', '2001:02': 'C01.01 speed loop gain',
@@ -191,14 +208,19 @@ TORQUE_FILTER_CHOICES = (200, 400)
 
 
 class EcatBus:
-    """The real drive. Refuses to run unless exactly one EtherCAT slave is found."""
+    """The real drive. Refuses to run unless exactly one EtherCAT slave is found
+    (v0.4.0: or exactly two, for the Two knob demo, when n_drives=2)."""
     kind = 'A6 drive'
 
-    def __init__(self, ifname, cycle_ns=1_000_000):
+    def __init__(self, ifname, cycle_ns=1_000_000, n_drives=1):
+        if n_drives not in (1, 2):
+            raise ValueError('n_drives must be 1 or 2')
         self.ifname = ifname
         self.cycle_ns = cycle_ns
+        self.n_drives = n_drives
         self.m = None
         self.s = None
+        self.ss = []
         self.mapped = False
         self.saved = {}          # original values of anything we change, restored on close
         self.ledger_path = LEDGER_FILE
@@ -215,31 +237,39 @@ class EcatBus:
         n = m.config_init()
         if n <= 0:
             raise RuntimeError('No EtherCAT drive found on this adapter. Check the cable and drive power.')
-        if n != 1:
+        if self.n_drives == 1 and n != 1:
             raise RuntimeError('Found %d EtherCAT devices. This app only runs with exactly ONE drive on the '
                                'cable (the bench motor), so it can never command the rig.' % n)
-        self.s = m.slaves[0]
-        return {'slaves': n, 'name': self.s.name, 'man': self.s.man, 'id': self.s.id}
+        if self.n_drives == 2 and n != 2:
+            raise RuntimeError('Found %d EtherCAT device%s. The Two knob demo only runs with exactly TWO drives on '
+                               'the cable (the two bench knobs), so it can never command the rig.'
+                               % (n, '' if n == 1 else 's'))
+        self.ss = [m.slaves[i] for i in range(n)]
+        self.s = self.ss[0]
+        names = [x.name for x in self.ss]
+        return {'slaves': n, 'name': ' + '.join(names), 'man': self.s.man, 'id': self.s.id}
 
     # -- stage 1: mailbox (SDO) reads only --------------------------------------------------
-    def sdo_read(self, index, sub):
+    def sdo_read(self, index, sub, k=0):
         try:
-            return bytes(self.s.sdo_read(index, sub))
+            return bytes(self.ss[k].sdo_read(index, sub))
         except Exception:
             return None
 
-    def read_info(self):
-        return {label: decode_value(self.sdo_read(i, s), f) for i, s, f, label in INFO_OBJECTS}
+    def read_info(self, k=0):
+        return {label: decode_value(self.sdo_read(i, s, k), f) for i, s, f, label in INFO_OBJECTS}
 
-    def read_position(self):
-        raw = self.sdo_read(0x6064, 0)
-        sw = self.sdo_read(0x6041, 0)
-        fault = self.sdo_read(0x603F, 0)
+    def read_position(self, k=0):
+        raw = self.sdo_read(0x6064, 0, k)
+        sw = self.sdo_read(0x6041, 0, k)
+        fault = self.sdo_read(0x603F, 0, k)
         return (decode_value(raw, '<i'), decode_value(sw, '<H') or 0, decode_value(fault, '<H') or 0)
 
     # -- stage 2: cyclic process data ---------------------------------------------------------
     def start_cyclic(self, hard_cap_units, leave_runaway=False, speed_loop=None, torque_filter_hz=None):
-        pysoem, m, s = self.pysoem, self.m, self.s
+        pysoem, m = self.pysoem, self.m
+        if self.n_drives == 2 and (speed_loop or torque_filter_hz):
+            raise RuntimeError('Speed mode and the torque-filter test are not available in the Two knob demo.')
         # 6072h is NOT written any more (18 Nov 2026): writes are permanent on this drive. The torque
         # limit is sent every cycle instead (60E0h/60E1h in the RPDO = the app's cap).
         # Runaway protection C06.20 (2006h:21h) off while the app runs (option A, chosen 18 Nov 2026):
@@ -252,7 +282,13 @@ class EcatBus:
             self.runaway_note = ('C06.20 runaway protection left as it is (%s): nothing in the drive is changed. '
                                  'If Er06.0 trips, that answers the test; power cycle the drive to clear it.' % cur)
         else:
-            self.set_for_session(0x2006, 0x21, 0, '<H')
+            pair_notes = []
+            for k in range(self.n_drives):          # v0.4.0: every drive on the cable (1 or 2)
+                self.runaway_note = ''
+                self.set_for_session(0x2006, 0x21, 0, '<H', k)
+                if self.runaway_note:
+                    pair_notes.append(self.runaway_note)
+            self.runaway_note = ' '.join(pair_notes)
         notes = [self.runaway_note] if self.runaway_note else []
         if speed_loop:
             # v0.2.15 speed mode: written now, before SAFE-OP, with the power stage off. Never while running.
@@ -271,33 +307,38 @@ class EcatBus:
 
         cycle = self.cycle_ns
 
-        def cfg(*_):
-            s.sdo_write(0x1C12, 0, b'\x00')
-            s.sdo_write(0x1C13, 0, b'\x00')
-            s.sdo_write(0x1C12, 1, struct.pack('<H', RPDO_MAP))
-            s.sdo_write(0x1C12, 0, b'\x01')
-            s.sdo_write(0x1C13, 1, struct.pack('<H', TPDO_MAP))
-            s.sdo_write(0x1C13, 0, b'\x01')
-            s.dc_sync(True, cycle, 0)
+        def make_cfg(s):
+            def cfg(*_):
+                s.sdo_write(0x1C12, 0, b'\x00')
+                s.sdo_write(0x1C13, 0, b'\x00')
+                s.sdo_write(0x1C12, 1, struct.pack('<H', RPDO_MAP))
+                s.sdo_write(0x1C12, 0, b'\x01')
+                s.sdo_write(0x1C13, 1, struct.pack('<H', TPDO_MAP))
+                s.sdo_write(0x1C13, 0, b'\x01')
+                s.dc_sync(True, cycle, 0)
+            return cfg
 
-        s.config_func = cfg
+        for s in self.ss:
+            s.config_func = make_cfg(s)
         m.config_dc()
         m.config_map()
-        if len(s.output) != RX_LEN or len(s.input) != TX_LEN:
-            raise RuntimeError('Unexpected PDO sizes: out %d (want %d), in %d (want %d)'
-                               % (len(s.output), RX_LEN, len(s.input), TX_LEN))
+        for k, s in enumerate(self.ss):
+            if len(s.output) != RX_LEN or len(s.input) != TX_LEN:
+                raise RuntimeError('Drive %d: unexpected PDO sizes: out %d (want %d), in %d (want %d)'
+                                   % (k + 1, len(s.output), RX_LEN, len(s.input), TX_LEN))
         self.mapped = True
         if m.state_check(pysoem.SAFEOP_STATE, 200_000) != pysoem.SAFEOP_STATE:
             m.read_state()
-            raise RuntimeError('Drive did not reach SAFE-OP (AL status 0x%04X)' % s.al_status)
+            raise RuntimeError('Drive did not reach SAFE-OP (AL status %s)'
+                               % ', '.join('0x%04X' % s.al_status for s in self.ss))
         self.expected_wkc = m.expected_wkc
 
-    def set_for_session(self, index, sub, value, fmt):
+    def set_for_session(self, index, sub, value, fmt, k=0):
         """Change one drive setting while the app runs, recording the true original in the ledger first."""
-        key = ledger_key(index, sub)
-        name = CHANGE_NAMES.get(key, key)
+        key = ledger_key(index, sub, k)
+        name = change_name(key)
         led = load_ledger(self.ledger_path)
-        cur_raw = self.sdo_read(index, sub)
+        cur_raw = self.sdo_read(index, sub, k)
         if cur_raw is None:
             raise RuntimeError('Could not read %s before changing it' % name)
         cur = decode_value(cur_raw, fmt)
@@ -313,10 +354,10 @@ class EcatBus:
             led[key] = {'original': orig, 'set': value, 'fmt': fmt,
                         'date': time.strftime('%Y-%m-%dT%H:%M:%S')}
             save_ledger(led, self.ledger_path)
-        self.saved[(index, sub)] = struct.pack(fmt, orig)
+        self.saved[(k, index, sub)] = struct.pack(fmt, orig)
         if cur != value:
-            self.s.sdo_write(index, sub, struct.pack(fmt, value))
-            back = decode_value(self.sdo_read(index, sub), fmt)
+            self.ss[k].sdo_write(index, sub, struct.pack(fmt, value))
+            back = decode_value(self.sdo_read(index, sub, k), fmt)
             if back != value:
                 raise RuntimeError('Drive did not accept %s = %d (read back %s)' % (name, value, back))
         self.runaway_note = ('%s set to %d while the app runs (your setting is %d; put back on Disconnect)%s.'
@@ -326,9 +367,10 @@ class EcatBus:
         """Ledger entries = settings an earlier session changed and did not put back."""
         out = []
         for key, e in load_ledger(self.ledger_path).items():
-            i, sub = (int(x, 16) for x in key.split(':'))
-            now = decode_value(self.sdo_read(i, sub), e.get('fmt', '<H'))
-            out.append({'key': key, 'name': CHANGE_NAMES.get(key, key), 'original': e['original'], 'now': now})
+            k, i, sub, _ = parse_ledger_key(key)
+            now = decode_value(self.sdo_read(i, sub, k), e.get('fmt', '<H')) if k < len(self.ss) else None
+            out.append({'key': key, 'name': change_name(key), 'original': e['original'],
+                        'now': now if k < len(self.ss) else 'not on the cable now'})
         return out
 
     def restore_pending(self):
@@ -336,15 +378,18 @@ class EcatBus:
         led = load_ledger(self.ledger_path)
         lines = []
         for key, e in list(led.items()):
-            i, sub = (int(x, 16) for x in key.split(':'))
+            k, i, sub, _ = parse_ledger_key(key)
+            name = change_name(key)
+            if k >= len(self.ss):
+                lines.append('%s NOT put back: that drive is not on the cable now (connect the Two knob demo)' % name)
+                continue
             fmt = e.get('fmt', '<H')
             raw = struct.pack(fmt, int(e['original']))
             try:
-                self.s.sdo_write(i, sub, raw)
-                ok = self.sdo_read(i, sub) == raw
+                self.ss[k].sdo_write(i, sub, raw)
+                ok = self.sdo_read(i, sub, k) == raw
             except Exception:
                 ok = False
-            name = CHANGE_NAMES.get(key, key)
             if ok:
                 del led[key]
                 lines.append('%s put back to %d (confirmed)' % (name, e['original']))
@@ -364,7 +409,7 @@ class EcatBus:
 
     def read_state(self):
         self.m.read_state()
-        st = self.s.state
+        st = min(x.state & 0x0F for x in self.ss) | (0x10 if any(x.state & 0x10 for x in self.ss) else 0)
         names = {1: 'INIT', 2: 'PRE-OP', 3: 'BOOT', 4: 'SAFE-OP', 8: 'OP'}
         return names.get(st & 0x0F, hex(st)) + (' +ERROR' if st & 0x10 else ''), st & 0x0F
 
@@ -373,6 +418,14 @@ class EcatBus:
         self.m.send_processdata()
         wkc = self.m.receive_processdata(2000)
         return bytes(self.s.input), wkc >= self.expected_wkc, self.m.dc_time
+
+    def exchange_all(self, outs):
+        """v0.4.0: one frame for every drive. outs = one output per drive; returns (inputs, ok, dc_time)."""
+        for s, o in zip(self.ss, outs):
+            s.output = o
+        self.m.send_processdata()
+        wkc = self.m.receive_processdata(2000)
+        return [bytes(s.input) for s in self.ss], wkc >= self.expected_wkc, self.m.dc_time
 
     def close(self):
         if not self.m:
@@ -388,14 +441,14 @@ class EcatBus:
             self.restored = []
             self.restore_failed = False
             led = load_ledger(self.ledger_path)
-            for (i, sub), raw in self.saved.items():
-                key = ledger_key(i, sub)
-                name = CHANGE_NAMES.get(key, '%04Xh:%02Xh' % (i, sub))
+            for (k, i, sub), raw in self.saved.items():
+                key = ledger_key(i, sub, k)
+                name = change_name(key)
                 ok = False
                 for _ in range(3):
                     try:
-                        self.s.sdo_write(i, sub, raw)
-                        ok = self.sdo_read(i, sub) == raw
+                        self.ss[k].sdo_write(i, sub, raw)
+                        ok = self.sdo_read(i, sub, k) == raw
                     except Exception:
                         ok = False
                     if ok:
@@ -413,7 +466,8 @@ class EcatBus:
             self.m.write_state()
             self.m.state_check(pysoem.INIT_STATE, 200_000)
             if self.mapped:
-                self.s.dc_sync(False, self.cycle_ns)
+                for s in self.ss:
+                    s.dc_sync(False, self.cycle_ns)
         finally:
             self.m.close()
             self.m = None
@@ -451,7 +505,7 @@ class FakeBus:
         self.state = 'PRE-OP'
         return {'slaves': 1, 'name': 'FAKE-A6-EC', 'man': 0, 'id': 0}
 
-    def read_info(self):
+    def read_info(self, k=0):
         return {'Device name': 'FAKE-A6-EC (software drive)', 'Software version': 'fake',
                 'U42.10 drive model code': 0, 'U42.11 motor model code': 0,
                 'Statusword': self._sw(), 'Fault code (603F)': self.fault_code,
@@ -464,12 +518,12 @@ class FakeBus:
                 'C00.06 load inertia ratio (%)': 100, 'C01.01 speed loop gain (0.1 Hz)': 250,
                 'C01.02 speed loop integral (0.01 ms)': 5685, 'C01.03 torque filter (Hz)': 112}
 
-    def sdo_read(self, index, sub):
+    def sdo_read(self, index, sub, k=0):
         if index == 0x203F:
             return struct.pack('<I', self.panel_code)
         return None
 
-    def read_position(self):
+    def read_position(self, k=0):
         # In PRE-OP the shaft still moves if a hand turns it.
         for _ in range(50):
             self._physics(0.0)
@@ -581,3 +635,71 @@ class FakeBus:
 
     def close(self):
         self.state = 'INIT'
+
+
+# =============================================================================================
+class FakePairBus:
+    """v0.4.0 Two knob demo without hardware: two FakeBus drives behind one EcatBus-style interface."""
+    kind = 'Fake drives (2)'
+    n_drives = 2
+
+    def __init__(self, counts_per_rev=131072, cycle_ns=1_000_000, reversed_hw=False):
+        self.drives = [FakeBus(counts_per_rev, cycle_ns, reversed_hw), FakeBus(counts_per_rev, cycle_ns, reversed_hw)]
+        self.motor = self.drives[0].motor
+        self.motors = [d.motor for d in self.drives]
+        self.hw_sign = self.drives[0].hw_sign
+        self.runaway_note = ''
+        self.drop_frames = 0
+        self.stall_ms = 0
+
+    def open(self):
+        for d in self.drives:
+            d.open()
+        return {'slaves': 2, 'name': 'FAKE-A6-EC + FAKE-A6-EC', 'man': 0, 'id': 0}
+
+    def read_info(self, k=0):
+        return self.drives[k].read_info()
+
+    def sdo_read(self, index, sub, k=0):
+        return self.drives[k].sdo_read(index, sub)
+
+    def read_position(self, k=0):
+        return self.drives[k].read_position()
+
+    def start_cyclic(self, hard_cap_units, leave_runaway=False, speed_loop=None, torque_filter_hz=None):
+        if speed_loop or torque_filter_hz:
+            raise RuntimeError('Speed mode and the torque-filter test are not available in the Two knob demo.')
+        for d in self.drives:
+            d.start_cyclic(hard_cap_units, leave_runaway)
+        self.runaway_note = 'Fake drives: C06.20 left as it is.' if leave_runaway else ''
+        self.expected_wkc = 6
+
+    def request_state(self, op):
+        for d in self.drives:
+            d.request_state(op)
+
+    def request_preop(self):
+        for d in self.drives:
+            d.request_preop()
+
+    def read_state(self):
+        order = {'INIT': 1, 'PRE-OP': 2, 'SAFE-OP': 4, 'OP': 8}
+        return min((d.read_state() for d in self.drives), key=lambda x: order[x[0]])
+
+    def inject_fault(self, panel=0x060, bus=0x8400, k=1):
+        self.drives[k].inject_fault(panel, bus)
+
+    def exchange_all(self, outs):
+        if self.stall_ms:
+            time.sleep(self.stall_ms / 1000)
+            self.stall_ms = 0
+        res = [d.exchange(o) for d, o in zip(self.drives, outs)]
+        dc = res[0][2]
+        if self.drop_frames > 0:
+            self.drop_frames -= 1
+            return [bytes(TX_LEN)] * 2, False, dc
+        return [r[0] for r in res], all(r[1] for r in res), dc
+
+    def close(self):
+        for d in self.drives:
+            d.close()
