@@ -32,6 +32,8 @@ const HK = (() => {
     J_ROTOR: 1.77e-4,         // kg·m² (datasheet)
     J_KNOB: 0.36e-4,          // ~80 g, Ø60 mm printed knob (estimate)
     TORQUE_FILTER_HZ: 112,    // bench drive C01.03 (simulator only)
+    HOME_RPM: 30,             // 3 Dec: Spring / Learn PID, first return to zero after a mode change: slowly
+    HOME_HANDOFF_DEG: 10,     //   ... driven at HOME_RPM until this close, then the normal spring finishes
     MAGNET_SNAP_RPM: 40,      // Magnet Ends: the pull never drives the knob faster than this (fast impacts on the wall oscillated)
     SIM_DELAY_TICKS: 3,       // extra cycles before the drive acts; with the filter ~4 ms, as measured 18 Nov
     TOUCH_DEG: 1.0,           // shaft must be turned this far by hand before any torque (psionic001 18 Nov: keep)
@@ -1166,9 +1168,18 @@ const HK = (() => {
       }
       this._rearm();
       if (id === 'safe') this.lockSafe();             // v0.3.5: a fresh, locked dial under one turn
+      // (3 Dec, psionic001: from Non-Newtonian, Spring "rewinds. Spring should never do multiple turns to get to
+      // start position, it should slowly turn to set at zero"): drop whole turns, so zero is the nearest one
+      // (at most half a turn away, same dial position), and the first return there is slow
+      this.st.homeSlow = false;
+      if ((id === 'spring' || id === 'pid') && typeof this.theta === 'number' && typeof this.zero === 'number') {
+        const r = this.theta - this.zero;
+        this.zero = this.theta - (r - TAU * Math.round(r / TAU));
+        this.st.homeSlow = true;
+      }
     }
     setSpeedLoop(Kv, Ti) { this.spd = Kv ? { Kv, Ti: Ti || C.SPEED_TI } : null; }
-    setZero() { this.zero = this.theta; this.st.integ = 0; }
+    setZero() { this.zero = this.theta; this.st.integ = 0; this.st.homeSlow = false; }
     resetI() { this.st.integ = 0; this.st.di = 0; }
     newNut() { this.st.nut = 0; this.st.anchor = null; }
     lockSafe() {
@@ -1251,6 +1262,14 @@ const HK = (() => {
         const r = modeTorque(this.mode, this.params[this.mode], th - this.zero, this.w, this.acc, cap, this.st);
         limited = r.limited;
         let eff = r.T;
+        if (this.st.homeSlow) {
+          // 3 Dec: the first return to zero after a mode change is a gentle drive at HOME_RPM (not the full
+          // spring, which overshot the speed limit to 50-70 rpm through the 4 ms delay); the spring takes over
+          // within HOME_HANDOFF_DEG. A hand can hold or turn it as usual (at most 30 % of the cap).
+          const e = th - this.zero;
+          if (Math.abs(e) < d2r(C.HOME_HANDOFF_DEG)) this.st.homeSlow = false;
+          else eff = clamp(C.C_STABLE * (-Math.sign(e) * C.HOME_RPM * TAU / 60 - this.w), -0.3 * cap, 0.3 * cap);
+        }
         if (this.st.crash) {                         // Drone Arm: tipped past 100 degrees
           const why = this.st.crash;
           this.st.crash = false; this.st.db = null; this.st.wob = 0;

@@ -4,6 +4,10 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
 [DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
 
 ## v0.4.0 (2 Dec; simulator and fake drives)
+- **Spring no longer rewinds whole turns** (3 Dec, bench: after Non-Newtonian, Spring "rewinds"). Switching to
+  Spring or Learn PID now drops whole turns, so zero is at most half a turn away, by the shortest way, on the same
+  dial position. The first return is a gentle drive at 30 rpm (simulator: 26 rpm, was up to 120) until 10 degrees
+  from zero, then the normal spring finishes.
 - **Left menu in two groups** (3 Dec): **One knob demo** and **Two knob demo**. Clicking one opens it and closes
   the other. The five two-knob demos (Linked shaft, Two-key launch, Tug of war, Remote surgery, Two-person safe) are
   menu items now, not tabs on the right panel. Menu items are 30 % lower so more fit; icons and text unchanged.

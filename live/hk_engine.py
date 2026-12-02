@@ -60,6 +60,8 @@ class Const:
     J_ROTOR = 1.77e-4
     J_KNOB = 0.36e-4
     TORQUE_FILTER_HZ = 112     # bench drive C01.03 (simulator only)
+    HOME_RPM = 30              # 3 Dec: Spring / Learn PID first return to zero after a mode change (see engine.js)
+    HOME_HANDOFF_DEG = 10
     MAGNET_SNAP_RPM = 40       # Magnet Ends: the pull never drives the knob faster than this (fast impacts on the wall oscillated)
     SIM_DELAY_TICKS = 3        # extra cycles before the drive acts; with the filter ~4 ms, as measured 18 Nov
     TOUCH_DEG = 1.0            # touch to arm: psionic001 18 Nov, keep
@@ -207,6 +209,7 @@ class State:
         self.safeVis = 0
         self.safeVisU = None
         self.pairT = 0.0          # v0.4.0 Two knob demo torque, set by Pair
+        self.homeSlow = False     # 3 Dec: Spring / Learn PID first return to zero is slow
         self.pairLim = 0.0        # v0.4.0 gearbox: speed knob A may be driven to (rpm), set by Pair
 
 
@@ -877,10 +880,17 @@ class Controller:
         self._rearm()
         if mid == 'safe':
             self.lock_safe()                  # v0.3.5: a fresh, locked dial under one turn
+        # 3 Dec: Spring / Learn PID go to the NEAREST zero (whole turns dropped), slowly (see engine.js)
+        self.st.homeSlow = False
+        if mid in ('spring', 'pid') and self.theta is not None and self.zero is not None:
+            r = self.theta - self.zero
+            self.zero = self.theta - (r - TAU * _js_round(r / TAU))
+            self.st.homeSlow = True
 
     def set_zero(self):
         self.zero = self.theta
         self.st.integ = 0.0
+        self.st.homeSlow = False
 
     def reset_i(self):
         self.st.integ = 0.0
@@ -1020,6 +1030,12 @@ class Controller:
                 1.0, self.ramp + C.DT / (C.FAST_RAMP_S if self.mode in C.FAST_RAMP else C.RAMP_S))
             eff, limited = mode_torque(C, self.mode, self.params[self.mode], th - self.zero,
                                        self.w, self.acc, cap, self.st)
+            if self.st.homeSlow:                     # 3 Dec: gentle first return to zero (see engine.js)
+                e = th - self.zero
+                if abs(e) < d2r(C.HOME_HANDOFF_DEG):
+                    self.st.homeSlow = False
+                else:
+                    eff = clamp(C.C_STABLE * (-sign(e) * C.HOME_RPM * TAU / 60 - self.w), -0.3 * cap, 0.3 * cap)
             if self.st.crash:                        # Drone Arm: tipped past 100 degrees
                 why = self.st.crash
                 self.st.crash = False
