@@ -209,7 +209,9 @@ class State:
         self.safeVis = 0
         self.safeVisU = None
         self.pairT = 0.0          # v0.4.0 Two knob demo torque, set by Pair
-        self.homeSlow = False     # 3 Dec: Spring / Learn PID first return to zero is slow
+        self.homeSlow = False     # 3 Dec: first return into the mode's rest zone after a mode change is slow
+        self.homeLo = 0.0
+        self.homeHi = 0.0
         self.pairLim = 0.0        # v0.4.0 gearbox: speed knob A may be driven to (rpm), set by Pair
 
 
@@ -878,14 +880,25 @@ class Controller:
             self.notice = 'Mode changed while the knob was spinning: torque stays off until it stops.'
             self.noticeUntil = self.time + 6
         self._rearm()
+        # 3 Dec: landing on ANY mode drops whole turns; modes with a rest zone go into it slowly (see engine.js)
+        self.st.homeSlow = False
+        if mid not in ('pair', 'safe') and self.theta is not None and self.zero is not None:
+            r = self.theta - self.zero
+            band = home_band(mid, self.params[mid])
+            k = _js_round(r / TAU)
+            if band is not None:
+                bd, bx, bj = None, 0.0, k
+                for j in range(int(k) - 8, int(k) + 9):
+                    x = r - TAU * j
+                    d = band[0] - x if x < band[0] else (x - band[1] if x > band[1] else 0.0)
+                    if bd is None or d < bd - 1e-9 or (abs(d - bd) <= 1e-9 and abs(x) < abs(bx)):
+                        bd, bx, bj = d, x, j
+                k = bj
+                self.st.homeLo, self.st.homeHi = band
+                self.st.homeSlow = True
+            self.zero = self.theta - (r - TAU * k)
         if mid == 'safe':
             self.lock_safe()                  # v0.3.5: a fresh, locked dial under one turn
-        # 3 Dec: Spring / Learn PID go to the NEAREST zero (whole turns dropped), slowly (see engine.js)
-        self.st.homeSlow = False
-        if mid in ('spring', 'pid') and self.theta is not None and self.zero is not None:
-            r = self.theta - self.zero
-            self.zero = self.theta - (r - TAU * _js_round(r / TAU))
-            self.st.homeSlow = True
 
     def set_zero(self):
         self.zero = self.theta
@@ -1031,8 +1044,9 @@ class Controller:
             eff, limited = mode_torque(C, self.mode, self.params[self.mode], th - self.zero,
                                        self.w, self.acc, cap, self.st)
             if self.st.homeSlow:                     # 3 Dec: gentle first return to zero (see engine.js)
-                e = th - self.zero
-                if abs(e) < d2r(C.HOME_HANDOFF_DEG):
+                x = th - self.zero
+                e = x - self.st.homeLo if x < self.st.homeLo else (x - self.st.homeHi if x > self.st.homeHi else 0.0)
+                if (e == 0.0) if self.st.homeHi > self.st.homeLo else abs(e) < d2r(C.HOME_HANDOFF_DEG):
                     self.st.homeSlow = False
                 else:
                     eff = clamp(C.C_STABLE * (-sign(e) * C.HOME_RPM * TAU / 60 - self.w), -0.3 * cap, 0.3 * cap)
@@ -1116,6 +1130,24 @@ class Controller:
                    'safeOpen': self.st.safeOpen, 'safeRun': self.st.safeRun, 'safeDir': self.st.safeDir,
                    'safeVis': self.st.safeVis, 'ga': self.st.ga},
         }
+
+
+def home_band(mid, p):
+    """3 Dec: the rest zone [lo, hi] (rad from zero) a mode settles the knob into, or None (see engine.js homeBand)"""
+    if mid in ('spring', 'pid'):
+        return (0.0, 0.0)
+    if mid == 'endstop':
+        R = d2r(max(0, p['range'] - p['cushion']))   # inside the cushion
+        return (-R, R)
+    if mid == 'magnet':
+        R = d2r(p['range'])   # past an end, the wall
+        return (-R, R)
+    if mid == 'bungee':
+        S = d2r(p['slack'])
+        return (-S, S)
+    if mid == 'menu':
+        return (0.0, (_js_round(p['n']) - 1) * d2r(p['step']))
+    return None
 
 
 def _js_round(x):

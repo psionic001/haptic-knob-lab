@@ -459,6 +459,16 @@ const HK = (() => {
                            p.i > 0 ? 0.01 * Math.pow(1000, p.i / 100) : 0,
                            p.d > 0 ? 0.001 * Math.pow(1000, p.d / 100) : 0];
 
+  // 3 Dec: the rest zone [lo, hi] (rad from zero) a mode settles the knob into, or null (no pull back)
+  function homeBand(id, p) {
+    if (id === 'spring' || id === 'pid') return [0, 0];
+    if (id === 'endstop') { const R = d2r(Math.max(0, p.range - p.cushion)); return [-R, R]; }   // inside the cushion
+    if (id === 'magnet') return [-d2r(p.range), d2r(p.range)];   // past an end, the wall
+    if (id === 'bungee') return [-d2r(p.slack), d2r(p.slack)];
+    if (id === 'menu') return [0, (Math.round(p.n) - 1) * d2r(p.step)];
+    return null;
+  }
+
   function modeTorque(id, p, th, w, a, cap, st) {
     let T = 0, limited = false;
     switch (id) {
@@ -1167,16 +1177,30 @@ const HK = (() => {
         this.noticeUntil = this.time + 6;
       }
       this._rearm();
-      if (id === 'safe') this.lockSafe();             // v0.3.5: a fresh, locked dial under one turn
-      // (3 Dec, psionic001: from Non-Newtonian, Spring "rewinds. Spring should never do multiple turns to get to
-      // start position, it should slowly turn to set at zero"): drop whole turns, so zero is the nearest one
-      // (at most half a turn away, same dial position), and the first return there is slow
+      // (3 Dec, psionic001: Flywheel -> Menu List / Bungee, Non-Newtonian -> Spring "rewinds"; "landing on every
+      // menu item, it always just finds the reset point and doesn't do multiple wind return to zero"). Landing on
+      // ANY mode drops whole turns (same dial position): zero is the nearest one, or for a mode with a rest zone
+      // (Spring/PID: zero; End Stops/Bungee: between the ends/slack; Menu List: the list, which can be several
+      // turns long) the turn that puts the knob in it or nearest it. If the knob is still outside that zone, the
+      // first return is a gentle drive at HOME_RPM (st.homeSlow), never a multi-turn unwind.
       this.st.homeSlow = false;
-      if ((id === 'spring' || id === 'pid') && typeof this.theta === 'number' && typeof this.zero === 'number') {
-        const r = this.theta - this.zero;
-        this.zero = this.theta - (r - TAU * Math.round(r / TAU));
-        this.st.homeSlow = true;
+      if (id !== 'pair' && id !== 'safe' && typeof this.theta === 'number' && typeof this.zero === 'number') {
+        const r = this.theta - this.zero, band = homeBand(id, this.params[id]);
+        let k = Math.round(r / TAU);
+        if (band) {
+          let bd = null, bx = 0, bj = k;
+          for (let j = k - 8; j <= k + 8; j++) {
+            const x = r - TAU * j, d = x < band[0] ? band[0] - x : x > band[1] ? x - band[1] : 0;
+            if (bd === null || d < bd - 1e-9 || (Math.abs(d - bd) <= 1e-9 && Math.abs(x) < Math.abs(bx))) {
+              bd = d; bx = x; bj = j;
+            }
+          }
+          k = bj;
+          this.st.homeLo = band[0]; this.st.homeHi = band[1]; this.st.homeSlow = true;
+        }
+        this.zero = this.theta - (r - TAU * k);
       }
+      if (id === 'safe') this.lockSafe();             // v0.3.5: a fresh, locked dial under one turn
     }
     setSpeedLoop(Kv, Ti) { this.spd = Kv ? { Kv, Ti: Ti || C.SPEED_TI } : null; }
     setZero() { this.zero = this.theta; this.st.integ = 0; this.st.homeSlow = false; }
@@ -1266,8 +1290,9 @@ const HK = (() => {
           // 3 Dec: the first return to zero after a mode change is a gentle drive at HOME_RPM (not the full
           // spring, which overshot the speed limit to 50-70 rpm through the 4 ms delay); the spring takes over
           // within HOME_HANDOFF_DEG. A hand can hold or turn it as usual (at most 30 % of the cap).
-          const e = th - this.zero;
-          if (Math.abs(e) < d2r(C.HOME_HANDOFF_DEG)) this.st.homeSlow = false;
+          const x = th - this.zero, e = x < this.st.homeLo ? x - this.st.homeLo : x > this.st.homeHi ? x - this.st.homeHi : 0;
+          // a zone with ends (End Stops, Bungee, Menu List): hand over once inside it, never at the wall
+          if (this.st.homeHi > this.st.homeLo ? e === 0 : Math.abs(e) < d2r(C.HOME_HANDOFF_DEG)) this.st.homeSlow = false;
           else eff = clamp(C.C_STABLE * (-Math.sign(e) * C.HOME_RPM * TAU / 60 - this.w), -0.3 * cap, 0.3 * cap);
         }
         if (this.st.crash) {                         // Drone Arm: tipped past 100 degrees

@@ -4,6 +4,13 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
 [DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
 
 ## v0.4.0 (2 Dec; simulator and fake drives)
+- **No mode unwinds whole turns any more** (3 Dec, bench: Flywheel -> Menu List / Bungee, and Flywheel -> Gear
+  Backlash -> Bungee "fully unwind"). Landing on any one-knob mode drops whole turns, same dial position. A mode
+  with a rest zone (Spring and Learn PID: zero; End Stops: inside the cushion; Magnetic Ends: between the ends;
+  Bungee: the slack; Menu List: the list, which can be several turns long) picks the turn that puts the knob in it
+  or nearest it, and if the knob is still outside, takes it there at 30 rpm before the normal feel takes over.
+  Simulator (`live/tools/landing_study.cjs`): Flywheel wound 5.4 turns and Non-Newtonian 4.3 turns, landing on every
+  mode, plus four chains: never more than 152 degrees of travel, return at most 26 rpm (was up to 343 rpm).
 - **Spring no longer rewinds whole turns** (3 Dec, bench: after Non-Newtonian, Spring "rewinds"). Switching to
   Spring or Learn PID now drops whole turns, so zero is at most half a turn away, by the shortest way, on the same
   dial position. The first return is a gentle drive at 30 rpm (simulator: 26 rpm, was up to 120) until 10 degrees
