@@ -369,11 +369,10 @@ class Worker:
             with open(UNITS_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.units, f, indent=1)
 
-    # -- v0.4.0 direction check (psionic001, 2 Dec: "a check to turn CW or CCW ... for all users") ----------
-    # Factory setting = Normal: a clockwise turn (looking at the knob) reads clockwise. The check sets Normal or
-    # Reversed from the encoder itself; the anticlockwise turn then confirms the needle follows both ways. Stage 2 is refused
-    # until it has passed TODAY for the SAME drives (the A6 reports serial 0, so "same" = count + 607E polarity +
-    # C00.01 forward direction + model codes). A stale saved direction (18 Nov) caused the 2 Dec counter-rotation.
+    # -- v0.4.0 KNOB DIRECTION (psionic001, 2 Dec: "I should be asked to turn knobs clockwise, knob A then knob B,
+    # then you work out the rest"). Turn knob A clockwise, then knob B: whichever way each drive counted that turn
+    # sets it Normal or Reversed. Kept until the drives change (count + 607E polarity + C00.01 forward direction +
+    # model codes; the A6 reports serial 0) or "Check direction again". Factory setting = Normal.
     def dir_fingerprint(self):
         infos = [self.info] + ([self.info2] if self.pairs else [])
         return [[i.get('Polarity 607E'), i.get('C00.01 forward direction'), i.get('U42.10 drive model code'),
@@ -385,8 +384,7 @@ class Worker:
         if self.dc is not None:                    # a check in progress has not passed yet
             return False
         d = self.units.get('dir_checked') or {}
-        return (d.get('date') == datetime.date.today().isoformat() and d.get('n') == (2 if self.pairs else 1)
-                and d.get('fp') == self.dir_fingerprint())
+        return d.get('n') == (2 if self.pairs else 1) and d.get('fp') == self.dir_fingerprint()
 
     def dir_raw(self, k):
         return self.counts if k == 0 else self.dv[1].counts
@@ -394,8 +392,8 @@ class Worker:
     def dir_key(self, k):
         return 'reversed2' if k else 'reversed'
 
-    def dir_knob(self, k):
-        return ('knob B (drive 2)' if k else 'knob A (drive 1, nearest the PC)') if self.pairs else 'the knob'
+    def dir_name(self, k, n):
+        return ('knob B' if k else 'knob A') if n == 2 else 'the knob'
 
     def dir_reframe(self, k):
         c = self.ctl2 if k else self.ctl
@@ -405,26 +403,22 @@ class Worker:
         if action == 'start':
             self.dir_start(announce=True)
         elif action == 'forget':
-            # v0.4.0 "Check direction again" while switched on (psionic001, 2 Dec: "where's the button ... to set the
-            # direction?"): drop today's saved check; the page then reconnects and the check runs while connecting.
+            # "Check direction again" once switched on: drop the saved result; the page reconnects and asks again.
             self.units.pop('dir_checked', None)
             self.save_units()
-            self.event('Direction check cleared: it runs again on the next connect.')
+            self.event('Knob direction cleared: it is asked again on the next connect.')
         elif action == 'cancel' and self.dc:
             for key, v in self.dc['orig'].items():
                 self.units[key] = v
             for k in range(self.dc['n']):
                 self.dir_reframe(k)
             self.dc = None
-            self.event('Direction check cancelled: nothing saved.')
+            self.event('Knob direction check cancelled: nothing saved.')
 
     def dir_start(self, announce=False):
-        """v0.4.0 (psionic001, 2 Dec: "just write, turn both knobs clockwise"). One instruction for every knob at
-        once; each knob is done as soon as it has turned a quarter turn. Starts by itself on connect when needed,
-        and 'Start again' simply starts it afresh."""
         if self.stage != 'look':
             if announce:
-                self.event('The direction check runs while connecting. Disconnect and press ENABLE again.', 'warn')
+                self.event('The knob direction is set while connecting. Disconnect and press ENABLE again.', 'warn')
             return
         n = 2 if self.pairs else 1
         if any(self.dir_raw(k) is None for k in range(n)):
@@ -432,13 +426,12 @@ class Worker:
         if self.dc:                                    # starting again: undo what the last attempt set
             for key, v in self.dc['orig'].items():
                 self.units[key] = v
-        self.dc = {'n': n, 'base': [self.dir_raw(k) for k in range(n)], 'phase': 'cw', 'knob': 0,
+        self.dc = {'n': n, 'knob': 0, 'base': [self.dir_raw(k) for k in range(n)],
                    'orig': {self.dir_key(k): bool(self.units.get(self.dir_key(k))) for k in range(n)},
-                   'hint': '', 'found': {}, 'again': {}}
+                   'hint': '', 'found': {}}
         for k in range(n):
             self.dir_reframe(k)
-        self.event('Direction check: turn %s a quarter turn CLOCKWISE (looking at the knob face).'
-                   % ('both knobs' if n == 2 else 'the knob'))
+        self.event('Knob direction: turn %s CLOCKWISE.' % self.dir_name(0, n))
 
     def dir_pass(self):
         n = self.dc['n']
@@ -446,9 +439,12 @@ class Worker:
         self.save_units()
         names = ', '.join(('%s ' % ('B' if k else 'A') if n == 2 else '') +
                           ('Reversed' if self.units.get(self.dir_key(k)) else 'Normal') for k in range(n))
-        self.event('Direction check passed (%s). Saved for today.' % names)
+        self.event('Knob direction set (%s). Saved.' % names)
         self.dc = None
         self.dc_done_t = time.perf_counter()
+
+    def dir_deg(self, k, raw):
+        return (raw - self.dc['base'][k]) * 360.0 / self.units['counts_per_rev']
 
     def dir_step(self):
         if self.stage == 'look' and self.dc is None and not self.dir_ok():
@@ -456,41 +452,35 @@ class Worker:
         dc = self.dc
         if not dc:
             return
-        cpr = self.units['counts_per_rev']
-        raw = [self.dir_raw(j) for j in range(dc['n'])]
+        n = dc['n']
+        raw = [self.dir_raw(j) for j in range(n)]
         if any(r is None for r in raw):
             return
-        hints = []
-        for k in range(dc['n']):
-            if k in dc['found']:
-                continue
-            deg = (raw[k] - dc['base'][k]) * 360.0 / cpr
-            if abs(deg) < DIR_TURN_DEG:
-                if dc['again'].get(k):
-                    hints.append(dc['again'][k])
-                continue
-            rev = deg < 0                              # the drive counted the clockwise turn as negative
+        k = dc['knob']
+        for j in range(n):                             # the other knob turned instead: say so, and start it afresh
+            if j != k and j not in dc['found'] and abs(self.dir_deg(j, raw[j])) >= DIR_TURN_DEG:
+                dc['hint'] = 'That was %s. Turn %s first.' % (self.dir_name(j, n), self.dir_name(k, n))
+                dc['base'][j] = raw[j]
+        deg = self.dir_deg(k, raw[k])
+        if abs(deg) < DIR_TURN_DEG:
+            return
+        rev = deg < 0                                  # the drive counted the clockwise turn as negative
+        self.units[self.dir_key(k)] = rev
+        dc['found'][k] = rev
+        dc['hint'] = ''
+        self.dir_reframe(k)
+        if rev:
             inf = self.info2 if k else self.info
-            factory = not inf.get('C00.01 forward direction') and not inf.get('Polarity 607E')
-            if rev and factory and not dc['again'].get(k):
-                # A factory-set A6 counts clockwise as positive: more likely an anticlockwise turn than a backwards
-                # drive. Ask once more, and believe the second turn.
-                dc['again'][k] = '%s went anticlockwise: turn it back, then CLOCKWISE.' % (
-                    ('Knob B' if k else 'Knob A') if dc['n'] == 2 else 'The knob')
-                dc['base'][k] = raw[k]
-                hints.append(dc['again'][k])
-                continue
-            self.units[self.dir_key(k)] = rev
-            dc['found'][k] = rev
-            self.dir_reframe(k)
-            if rev:
-                self.event('%s reads BACKWARDS on the factory setting, so the app uses Reversed for it. Unusual for '
-                           'this kit: check the drive setting C00.01 forward direction (reads %s) and 607E polarity '
-                           '(reads %s).' % (self.dir_knob(k).capitalize(), inf.get('C00.01 forward direction'),
-                                            inf.get('Polarity 607E')), 'warn')
-        dc['hint'] = ' '.join(hints)
-        if len(dc['found']) == dc['n']:
+            self.event('%s: the drive counts clockwise as negative, so the app uses Reversed for it (the A6 factory '
+                       'setting reads Normal; C00.01 forward direction reads %s, 607E polarity %s).'
+                       % (self.dir_name(k, n).capitalize(), inf.get('C00.01 forward direction'),
+                          inf.get('Polarity 607E')))
+        if len(dc['found']) == n:
             self.dir_pass()
+        else:
+            dc['knob'] = k + 1
+            dc['base'][k + 1] = raw[k + 1]
+            self.event('Knob direction: now turn %s CLOCKWISE.' % self.dir_name(k + 1, n))
 
     def dir_status(self):
         dc = self.dc
@@ -501,12 +491,9 @@ class Worker:
             prog = []
             for k in range(dc['n']):
                 raw = self.dir_raw(k)
-                d = 0.0 if raw is None else (raw - dc['base'][k]) * 360.0 / self.units['counts_per_rev']
-                inf = self.info2 if k else self.info
-                factory = not inf.get('C00.01 forward direction') and not inf.get('Polarity 607E')
-                d = max(0.0, d) if (factory and not dc['again'].get(k)) else abs(d)   # factory: only clockwise fills it
+                d = 0.0 if (raw is None or k != dc['knob']) else abs(self.dir_deg(k, raw))
                 prog.append(1.0 if k in dc['found'] else min(1.0, d / DIR_TURN_DEG))
-            st.update({'running': True, 'phase': 'cw', 'hint': dc['hint'], 'progressEach': prog,
+            st.update({'running': True, 'knob': dc['knob'], 'hint': dc['hint'], 'progressEach': prog,
                        'progress': sum(prog) / len(prog), 'found': {str(j): v for j, v in dc['found'].items()}})
         return st
 
@@ -736,6 +723,7 @@ class Worker:
             self.info = self.bus.read_info()
             self.info2 = self.bus.read_info(1) if pair else {}
             self.dc = None
+            self.units_from_drive()
             self.stage = 'look'
             self.compute_vel_limit()
             self.event('Stage 1 (look): connected to %s "%s". Reading only.' % (self.bus.kind, ident.get('name')))
@@ -766,8 +754,8 @@ class Worker:
         if self.stage != 'look':
             return
         if not self.dir_ok():
-            self.event('Direction check first: press "Check direction" and turn each knob clockwise, then '
-                       'anticlockwise. It is needed once a day, and again if the drives change.', 'warn')
+            self.event('Knob direction first: turn %s clockwise when asked.'
+                       % ('knob A, then knob B,' if self.pairs else 'the knob'), 'warn')
             return
         leave = bool((m or {}).get('leaveRunaway'))
         if leave and any(x.get('name', '').startswith('C06.20') for x in (self.pending or [])):
@@ -870,6 +858,37 @@ class Worker:
         self.drive_target = 'off'
         self.reset_cycles = 40
         self.event('Fault reset requested by user.')
+
+    # v0.4.0 (psionic001, 2 Dec: "I don't want users having to put a piece of tape on the knob then do a turn").
+    # Counts per turn come from the drive: the A6 motor's 17-bit encoder gives 131072 per turn (A6-EC manual,
+    # 19 Aug 2026 edition: "131072 (2^17) PPR"), and 6064h x 6091h gear ratio = encoder units (manual, 6064h), so
+    # 6064h counts per turn = 131072 x 6091:2 / 6091:1. Factory gear ratio 1:1 = 131072 (bench 18 Nov: 131084).
+    ENCODER_PPR = 131072
+
+    def units_from_drive(self):
+        cprs = []
+        for inf in [self.info] + ([self.info2] if self.pairs else []):
+            m_, s_ = inf.get('Gear ratio 6091:1 (motor)'), inf.get('Gear ratio 6091:2 (shaft)')
+            if not m_ or not s_:
+                cprs.append(None)
+                continue
+            cprs.append(self.ENCODER_PPR * s_ / m_)
+        ok = all(c is not None for c in cprs) and len(set(round(c, 3) for c in cprs)) == 1 \
+            and cprs[0] >= 1000 and abs(cprs[0] - round(cprs[0])) < 1e-6
+        if not ok:
+            self.units['verified'] = False
+            self.event('Could not work out counts per turn from the drive gear ratio 6091 (%s). Torque stays off.'
+                       % ', '.join('unread' if c is None else '%.3f' % c for c in cprs), 'error')
+            return
+        cpr = int(round(cprs[0]))
+        changed = cpr != self.units.get('counts_per_rev')
+        self.units.update({'counts_per_rev': cpr, 'verified': True,
+                           'source': '17-bit encoder (131072 per turn) and drive gear ratio 6091'})
+        self.save_units()
+        if changed or self.ctl.C.COUNTS_PER_REV != cpr:
+            self.rebuild_controller(cpr)
+        if cpr != self.ENCODER_PPR:
+            self.event('Drive gear ratio 6091 is not the factory 1:1, so the app uses %d counts per turn.' % cpr, 'warn')
 
     def cmd_measure_end(self, m):
         if not self.meas or self.counts is None:

@@ -78,8 +78,8 @@
     const real = st.source === 'drive';
     const turn = real ? 'Turn the real knob by hand.' : 'Drag the knob with the mouse (fake drive).';
     const dcs = st.dirCheck || {};
-    if (st.stage === 'look' && (dcs.running || !dcs.ok)) return 'DIRECTION CHECK: ' + dcText(dcs, false);
-    if (st.stage === 'look' && dcs.justPassed) return 'Direction check passed ✓ (' + dcDirs(dcs) + ').';
+    if (st.stage === 'look' && (dcs.running || !dcs.ok)) return 'KNOB DIRECTION: ' + dcText(dcs, false);
+    if (st.stage === 'look' && dcs.justPassed) return 'Knob direction set ✓ (' + dcDirs(dcs) + ').';
     if (st.stage === 'look' || st.stage === 'listen' || st.stage === 'feel-wait') return 'Connecting… no torque possible yet.';
     if (st.stage === 'feel' && st.state === 'disabled') return 'Ready, power off. Press ENABLE, then ' + (real ? 'turn the knob.' : 'drag the knob.');
     if (st.stage === 'feel' && st.state === 'stopped') return 'Stopped: ' + st.stopReason;
@@ -253,7 +253,7 @@
       }
       if (!auto.sent.listen && Date.now() - auto.lookAt > 500) { auto.sent.listen = 1; autoMsg('Starting: 1 kHz link…'); post(listenMsg()); }
     } else if (stage === 'listen' && st.stage === 'listen') {
-      if (!u.verified) { auto.t0 = Date.now(); autoMsg('Waiting: the angle scale is not measured yet. Do the one-turn check below; ENABLE carries on after it.'); return; }
+      if (!u.verified) return autoStop('Could not switch on: counts per turn could not be read from the drive (gear ratio 6091). Disconnect, check the drive, and try again.');
       const L = st.link || {};
       autoMsg(`Connecting: checking the link (${(L.healthyS || 0).toFixed(1)} s clean)…`);
       if (!(st.gates || []).length && !auto.sent.feel) { auto.sent.feel = 1; post({ cmd: 'feel', checklist: true }); }
@@ -325,7 +325,6 @@
            <div class="kvs">${row('Drive', 'lkName')}${row('State', 'lkDs')}${row('Fault', 'lkFault')}
              ${row('Torque', 'lkTq')}${row('Lost frames / stalls', 'lkLost')}</div>
            ${two ? knobBBlock() : ''}
-           <div id="lkUnitsWrap" hidden>${unitsBlock()}</div>
            <div class="lk-row" id="lkPendRow" hidden>${btn('lkRestore', 'Put back drive settings', 'btn-feel')}</div>
            ${two ? `<p class="hint-s lk-bench">${bench}</p>` : ''}
            ${recBlock()}
@@ -343,8 +342,6 @@
     on('lkFake', () => { autoStart(); auto.fake = true; post({ cmd: 'connect', fake: true }); });
     on('lkWizard', () => wzOpen(false));
     on('lkDisc', () => { auto = null; autoMsg(''); post({ cmd: 'disconnect' }); });
-    on('lkMeasure', () => post({ cmd: 'measureStart' }));
-    on('lkMeasureDone', () => post({ cmd: 'measureEnd', turns: +$('lkTurns').value || 1 }));
     dcWire('lk');
     on('lkRestore', () => post({ cmd: 'restoreSettings' }));
     on('lkRec', () => post({ cmd: 'record', seconds: +$('lkRecS').value || 5 }));
@@ -364,70 +361,79 @@
     </div>`;
   }
 
-  // v0.4.0 DIRECTION CHECK (psionic001, 2 Dec). The worker sets Normal/Reversed from the encoder while the user
-  // turns each knob clockwise then anticlockwise, and refuses stage 2 until it has passed today for these drives.
+  // v0.4.0 KNOB DIRECTION (psionic001, 2 Dec: "put the knob direction setup in a prominent place. I should be
+  // asked to turn knobs clockwise, knob A then knob B, then you work out the rest"). While it is needed, a banner
+  // at the top of the screen asks for one knob at a time; the worker sets Normal/Reversed from each turn. The
+  // Drive link panel shows the result and "Check direction again".
   function dcHTML(p) {
+    if (p === 'lk') return `<div class="units dircheck dc-compact">
+      <div class="kv"><span>Knob direction</span><b id="lkDcState">–</b></div>
+      <div class="lk-row">${btn('lkDcAgain', 'Check direction again')}</div>
+    </div>`;
     return `<div class="units dircheck">
       <div class="kv"><span>Knob direction</span><b id="${p}DcState">–</b></div>
       <div class="dc-step" id="${p}DcStep"></div>
       <div class="dc-bars" id="${p}DcBars"></div>
-      <div class="lk-row">${btn(p + 'DcStart', 'Start again')}${p === 'lk' ? btn('lkDcAgain', 'Check direction again') : ''}</div>
+      <div class="lk-row">${btn(p + 'DcStart', 'Start again')}</div>
     </div>`;
   }
   function dcWire(p) {
     const e = $(p + 'DcStart'); if (e) e.onclick = () => post({ cmd: 'dirCheck', action: 'start' });
     const a = $(p + 'DcAgain'); if (a) a.onclick = dcAgain;
   }
-  // v0.4.0 (psionic001, 2 Dec: "where's the button preference to set the direction? It's not obvious"). The
-  // direction is always shown here; this button runs the check again. While connecting it simply restarts; once
-  // past that, it switches off, clears today's check and reconnects, so the check runs again (power stays off).
+  // "Check direction again": while connecting it simply restarts; once past that, it switches off, clears the
+  // saved result and reconnects, so the banner asks again (power stays off afterwards).
   function dcAgain() {
     if (!st || !connected()) return;
     if (st.stage === 'look') { post({ cmd: 'dirCheck', action: 'start' }); return; }
     post({ cmd: 'dirCheck', action: 'forget' });
     autoStart(false); auto.reconnect = true; auto.fake = st.source === 'fake'; auto.ifname = localStorage.getItem('hkl-adapter') || '';
-    autoMsg('Switching off and reconnecting for the direction check…'); post({ cmd: 'disconnect' });
+    autoMsg('Switching off and reconnecting to set the knob direction…'); post({ cmd: 'disconnect' });
   }
-  // One instruction (psionic001, 2 Dec: "just write, turn both knobs clockwise"). The app works out each drive's
-  // direction from the turn; a knob turned the wrong way is told so, and "Start again" always starts afresh.
   const dcDirs = d => (d.reversed || []).slice(0, d.n || 1).map((r, k) => (d.n === 2 ? (k ? 'B ' : 'A ') : '') + (r ? 'Reversed' : 'Normal')).join(', ');
+  const dcKnob = d => d.n === 2 ? ((d.knob || 0) ? 'knob B' : 'knob A') : 'the knob';
   function dcText(d, html) {
-    const cw = html ? '<b>clockwise</b>' : 'CLOCKWISE';
-    const t = `Turn ${d.n === 2 ? 'both knobs' : 'the knob'} a quarter turn ${cw} (looking at the knob face).`;
+    const t = `Turn ${html ? '<b>' + dcKnob(d) + '</b>' : dcKnob(d)} ${html ? '<b>clockwise</b>' : 'CLOCKWISE'}.`;
     return d.hint ? t + ' ' + d.hint : t;
   }
   function dcUpdate(p) {
     if (!$(p + 'DcState') || !st) return;
     const d = st.dirCheck || {}, need = !d.ok || !!d.running;
+    if (p === 'lk') {
+      set('lkDcState', need ? 'being set (see the top of the screen)' : '✓ ' + dcDirs(d), need ? 'warn' : 'ok');
+      const ag = $('lkDcAgain'); if (ag) ag.hidden = need;
+      return;
+    }
     const box = $(p + 'DcStep').closest('.dircheck');
-    if (box) { box.classList.toggle('dc-active', need); box.hidden = p !== 'lk' && !need && !d.justPassed; }
-    set(p + 'DcState', need ? 'turn the knob' + (d.n === 2 ? 's' : '') : '✓ ' + dcDirs(d), need ? 'warn' : 'ok');
-    let step = need ? `Turn ${d.n === 2 ? 'both knobs' : 'the knob'} a quarter turn <b>clockwise</b> (looking at the knob face).` : '';
-    if (d.hint) step += `<div class="dc-hint">${d.hint}</div>`;
+    if (box) box.classList.toggle('dc-active', need);
+    set(p + 'DcState', need ? (d.n === 2 ? `step ${(d.knob || 0) + 1} of 2` : '') : '✓ set: ' + dcDirs(d), need ? 'warn' : 'ok');
+    let step = need ? `Turn <b>${dcKnob(d)}</b> <b>clockwise</b> <span class="dc-arrow">↻</span>` : '';
+    if (need && d.hint) step += `<div class="dc-hint">${d.hint}</div>`;
     const e = $(p + 'DcStep'); if (e && e.innerHTML !== step) e.innerHTML = step;
     const pe = d.progressEach || [];
-    const bars = need ? pe.map((v, k) => `<div class="dc-row">${d.n === 2 ? `<em>${k ? 'B' : 'A'}</em>` : ''}<div class="dc-bar"><span style="width:${Math.round(v * 100)}%"></span></div>${v >= 1 ? '<i>✓</i>' : ''}</div>`).join('') : '';
+    const bars = need ? pe.map((v, k) => `<div class="dc-row${k === (d.knob || 0) ? ' cur' : ''}">${d.n === 2 ? `<em>${k ? 'B' : 'A'}</em>` : ''}<div class="dc-bar"><span style="width:${Math.round(v * 100)}%"></span></div>${v >= 1 ? '<i>✓</i>' : ''}</div>`).join('') : '';
     const bb = $(p + 'DcBars'); if (bb && bb.innerHTML !== bars) bb.innerHTML = bars;
     const sb = $(p + 'DcStart'); if (sb) sb.hidden = !need;
-    const ag = $(p + 'DcAgain'); if (ag) ag.hidden = need;
+  }
+  // the banner: fixed under the header, so it is on screen wherever the page is scrolled
+  const dbEl = document.createElement('div');
+  dbEl.className = 'dir-banner'; dbEl.hidden = true; dbEl.innerHTML = dcHTML('db');
+  document.body.appendChild(dbEl);
+  dcWire('db');
+  function dbUpdate() {
+    const d = st && st.dirCheck;
+    const show = !!(serverOk && d && connected() && !wz.open && (!d.ok || d.running || d.justPassed));
+    dbEl.hidden = !show;
+    if (!show) return;
+    const hd = document.querySelector('header');
+    if (hd) dbEl.style.top = Math.round(hd.getBoundingClientRect().bottom + 10) + 'px';
+    dcUpdate('db');
   }
 
   function recBlock() {
     return `<div class="lk-row lk-rec">${btn('lkRec', 'Record')}
         <label class="turns">seconds <input id="lkRecS" type="number" min="1" max="30" step="1" value="5"></label>
         <span class="hint-s" id="lkRecInfo"></span></div>`;
-  }
-
-  function unitsBlock() {
-    return `<div class="units">
-      <div class="kv"><span>Counts per turn</span><b id="lkUnits">–</b></div>
-      <div class="lk-row" id="lkMeasRow">
-        ${btn('lkMeasure', 'Start one-turn check')}
-        <label class="turns">turns <input id="lkTurns" type="number" min="1" max="10" step="1" value="1"></label>
-        ${btn('lkMeasureDone', 'Done')}
-      </div>
-      <div class="hint-s">Mark the knob, press Start, turn it exactly that many whole turns, press Done.</div>
-    </div>`;
   }
 
   // v0.3.7 motor badge. The A6 reports its motor only as a number (U42.11, object 2042h:12h) and the manual has
@@ -456,6 +462,7 @@
     autoStep(stage);
     set('lkChip', !serverOk ? 'server lost' : !st || st.source === 'none' ? 'not connected' : st.source === 'fake' ? 'fake drive' : 'A6 drive',
         'chip ' + (!serverOk ? 'bad' : st && st.source === 'drive' ? 'live' : ''));
+    dbUpdate();
     if (!st || !serverOk) return;
     const i = st.info || {}, d = st.drive || {}, L = st.link || {};
     set('lkName', String(i['Device name'] || '–'));
@@ -481,11 +488,7 @@
     set('lk6072', i['Max torque 6072 (0.1 % rated)'] == null ? 'unread' : (i['Max torque 6072 (0.1 % rated)'] / 10) + ' %');
     set('lkGear', `${i['Gear ratio 6091:1 (motor)'] ?? '?'} : ${i['Gear ratio 6091:2 (shaft)'] ?? '?'}`);
     const u = st.units || {};
-    set('lkUnits', `${u.counts_per_rev} ${u.verified ? '✓ measured' : '(not yet measured)'}`, u.verified ? 'ok' : 'warn');
-    if ($('lkMeasure')) $('lkMeasure').disabled = st.measuring;
     dcUpdate('lk');
-    if ($('lkUnitsWrap')) $('lkUnitsWrap').hidden = !!u.verified && !st.measuring;
-    if ($('lkMeasureDone')) $('lkMeasureDone').disabled = !st.measuring;
     const g = L.gaps || {};
     set('lkJit', g.n ? `max ${(g.max_us / 1000).toFixed(2)} ms · late ${g.over1_5ms}` : '–', g.max_us > 3000 ? 'warn' : '');
     set('lkLost', `${L.lost || 0} / ${L.stalls || 0}`, (L.lost || L.stalls) ? 'warn' : '');
@@ -531,7 +534,7 @@
   const WZ_STEPS = [
     { t: 'Before you start', body: () => `
         <p>This walks you through bringing one servo drive on line safely. Nothing is sent to the drive
-           until step 2, and the motor can't produce torque until step 7.</p>
+           until step 2, and the motor can't produce torque until step 6.</p>
         ${['Motor clamped firmly in its bracket', 'Knurled knob fitted and tight (no lever or arm on the shaft)',
            'Cables, clothing and hair clear of the shaft', 'Mains switch (or RCD) for the drive within arm’s reach',
            'Exactly ONE drive on the EtherCAT cable (the app refuses more)',
@@ -551,19 +554,12 @@
       ready: () => !(st && st.stage === 'look') ? 'Connect first.' :
         (st.pending && st.pending.length) ? 'Put back the drive settings an earlier session left changed.' : true },
     { t: 'Direction', body: () => `
-        <p>Look at the knob face and turn the knob a quarter turn <b>clockwise</b>. The app works out which way the
-           drive counts by itself. No torque.</p>
+        <p>Looking at the knob face, turn the knob <b>clockwise</b>. The app works out which way the drive counts
+           from that turn. No torque. (Counts per turn come from the drive itself: nothing to measure.)</p>
         ${dcHTML('wz')}
         <div class="wz-live" id="wzLive"></div>`,
       live: () => st && st.counts != null ? `Dial: <b>${r2d(st.theta - st.zero).toFixed(1)}°</b> from where you connected.` : '–',
       ready: () => (st && st.dirCheck && st.dirCheck.ok) || 'Do the direction check.' },
-    { t: 'Counts per turn', body: () => `
-        <p>Put a pen mark on the knob. Press Start, turn exactly the number of whole turns shown, line the mark
-           up again, then press Done. This proves the angle scale.</p>
-        <div class="lk-row">${btn('wzMeas', 'Start')}<label class="turns">turns <input id="wzTurns" type="number" min="1" max="10" value="1"></label>${btn('wzMeasDone', 'Done')}</div>
-        <div class="wz-live" id="wzLive"></div>`,
-      live: () => { const u = (st && st.units) || {}; return `Counts per turn: <b>${u.counts_per_rev}</b> ${u.verified ? '✓ measured' : '(not yet measured)'}${st && st.measuring ? ' · measuring…' : ''}`; },
-      ready: () => (st && st.units && st.units.verified) || 'Run the one-turn check.' },
     { t: 'Stage 2: the 1 kHz link', body: () => `
         <p>Stage 2 starts the 1 kHz exchange. The drive is in SAFE-OP and ignores every command, so the motor
            still can't move.</p>
@@ -634,8 +630,6 @@
     on('wzFake', () => { wz.fake = true; post({ cmd: 'connect', fake: true }); });
     on('wzRestore', () => post({ cmd: 'restoreSettings' }));
     dcWire('wz');
-    on('wzMeas', () => post({ cmd: 'measureStart' }));
-    on('wzMeasDone', () => post({ cmd: 'measureEnd', turns: +$('wzTurns').value || 1 }));
     on('wzListen', () => post({ cmd: 'listen' }));
     on('wzFeel', () => {
       H.setSafety({ capPct: 5, tripRpm: 150 });

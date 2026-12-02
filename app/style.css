@@ -328,3 +328,20 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .check.lk-tf { display: block; margin: 6px 0; }
 .check.lk-tf select { margin-left: 6px; }
 .lk-tf-note { display: block; margin-top: 3px; font-size: 11px; color: var(--dim); }
+
+/* v0.4.0 knob direction banner (psionic001, 2 Dec: "put the knob direction setup in a prominent place") */
+.dir-banner { position: fixed; top: 84px; left: 50%; transform: translateX(-50%); z-index: 20;
+  width: min(560px, 94vw); background: var(--card); border-radius: 12px;
+  box-shadow: 0 10px 40px rgba(0,0,0,.55); }
+.dir-banner .dircheck { margin: 0; padding: 14px 18px 12px; border-width: 2px; }
+.dir-banner .dircheck .kv span { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.dir-banner .dircheck .dc-step,
+.dir-banner .dircheck.dc-active .dc-step { font-size: 22px; margin-top: 8px; }
+.dir-banner .dc-arrow { display: inline-block; font-size: 26px; color: var(--amber, #f5b942); animation: dcspin 1.6s linear infinite; }
+@keyframes dcspin { to { transform: rotate(360deg); } }
+.dir-banner .dc-hint { font-size: 14px; }
+.dir-banner .dc-bars .dc-bar { height: 10px; }
+.dir-banner .dc-row em { font-size: 13px; width: 14px; }
+.dircheck .dc-row.cur em { color: var(--amber, #f5b942); }
+.dir-banner .lk-row { margin-top: 10px; }
+.dircheck.dc-compact { padding-top: 6px; padding-bottom: 6px; }

@@ -75,8 +75,9 @@ Then:
    and the app opens in your browser.
 4. The first time, the **Drive link** panel offers a **set-up wizard**. It walks you through each stage below,
    one step at a time, ending with first torque at a 5 % cap.
-5. After that, just press **ENABLE** (top right). The app connects, asks you to turn the knob (or both knobs) a
-   quarter turn clockwise so it knows which way the drive counts, checks the link, and switches on. **STOP** or
+5. After that, just press **ENABLE** (top right). The first time, a banner at the top asks you to turn knob A
+   clockwise, then knob B (or just the knob), so it knows which way each drive counts. Then it checks the link
+   and switches on. **STOP** or
    Space switches off. Press **Disconnect** before you switch the drive off.
 
 ## How it works
@@ -86,7 +87,7 @@ stages by itself, and each one has to pass before the next:
 
 | Stage | What is sent to the drive | Can the motor make torque? |
 |---|---|---|
-| **1 Look** | Reads only: position, status, a few settings. Then the **direction check**: turn the knob a quarter turn clockwise. | No. |
+| **1 Look** | Reads only: position, status, a few settings. Then the **knob direction**: turn each knob clockwise when asked. | No. |
 | **2 Listen** | The 1 kHz link in SAFE-OP. The app runs its maths in "shadow": turn the knob and the gauges show what it would send. | No. The drive ignores outputs in SAFE-OP. |
 | **3 Feel** | OP: torque and torque limits every 1 ms. | Only after ENABLE **and** a hand turning the knob 1°. |
 
@@ -101,9 +102,11 @@ stages by itself, and each one has to pass before the next:
 - **STOP button or Space bar:** zero torque, power stage off.
 - **Exactly one EtherCAT device** on the cable (exactly two for the Two knob demo), or nothing starts. It can
   never drive a whole machine.
-- **Direction check** once a day, and whenever the drives change: you turn each knob a quarter turn clockwise
-  and the app works out which way each drive counts. Nothing goes further until it has passed.
-  The Drive link panel shows the result (**Knob direction**) and a **Check direction again** button.
+- **Knob direction** the first time, and again whenever the drives change: a banner asks you to turn knob A
+  clockwise, then knob B, and the app sets each drive Normal or Reversed from that turn. Nothing goes further
+  until it is set. The Drive link panel shows the result and a **Check direction again** button.
+- **Counts per turn** come from the drive: 131072 for the 17-bit encoder, scaled by the drive's gear ratio
+  (6091h, factory 1:1). If it can't be read, the app won't switch on. There is nothing to measure by hand.
 - **Keep the app in front:** if its tab is hidden or the screen stops updating for 0.5 s, the drive stops.
 - **Lost frames, PC stalls, encoder jumps, drive faults:** all stop the drive.
 - **One drive setting changes while it runs:** C06.20 runaway protection is switched off, because a hand turning
@@ -130,7 +133,7 @@ From the `live` folder:
 | `python tools/mock_ecat_test.py` | The real EtherCAT code against a mock: setup order, stage 1 writes nothing, settings recorded and put back, refuses more than one device. |
 | `python tools/parity_test.py` | The Python and JavaScript maths give the same torque every millisecond in 44 scenarios. Needs Node.js (`node` on the PATH, or set `HK_NODE`). |
 | `python tools/delay_study.py` | Every effect with the measured 4 ms link delay: does anything buzz? |
-| `python tools/dircheck_test.py` | The direction check: refuses stage 2 until it passes, finds a backwards drive, two knobs, once a day. |
+| `python tools/dircheck_test.py` | Knob direction: knob A then knob B, the wrong knob pointed out, a backwards drive, kept until the drives change; counts per turn from the gear ratio. |
 | `python tools/fake_pair_e2e.py`, `python tools/mock_pair_test.py`, `python tools/pair_parity.py`, `node tools/pair_study.cjs` | The Two knob demo: two fake drives, two mock drives, Python vs JavaScript, and the coupling physics. |
 | Other `*_study.py` / `*_test.py` | Focused checks: strokes, light touch, easing off, flywheel, drone, safe dial, mode change while spinning. |
 

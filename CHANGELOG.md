@@ -18,11 +18,15 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
   "Back to stage 2" are gone from the screen (the app still passes every stage and safety gate on its own).
   Kept: alerts, faults, the Safety panel (folded while connecting), a one-line bench reminder, "Put back drive
   settings", Disconnect.
-- **Direction check:** "Turn both knobs a quarter turn clockwise" (or "the knob"). The app works out Normal or
-  Reversed from each turn itself (factory setting = Normal), says so if a knob went the wrong way, and has a
-  Start again button. Needed once a day and whenever the drives change. The manual Normal/Reversed buttons are
-  gone: the Drive link panel always shows **Knob direction** (e.g. "A Normal, B Normal") with a **Check direction
-  again** button, which switches off, reconnects and runs the check (power stays off afterwards).
+- **Knob direction** (a banner at the top of the screen): "Turn knob A clockwise", then "Turn knob B clockwise"
+  (one knob: "Turn the knob clockwise"). Whichever way each drive counted that turn sets it Normal or Reversed
+  (factory setting = Normal). Turning the other knob by mistake is pointed out; Start again any time. Asked the
+  first time and whenever the drives change (not daily). The Drive link panel shows the result with a **Check
+  direction again** button (switches off, reconnects, asks again; power stays off). The manual Normal/Reversed
+  buttons are gone.
+- **No more one-turn check** (marking the knob and turning it exactly one turn). Counts per turn come from the
+  drive: 131072 for the 17-bit encoder (A6-EC manual) scaled by the drive gear ratio 6091h (factory 1:1). If the
+  ratio can't be read, or two drives differ, the app won't switch on.
 - Fixed: "Put back drive settings" (and other hidden rows) showed even when there was nothing to put back. Found on the
   bench: a direction saved weeks earlier for another drive made two linked knobs turn against each other.
 - Found in the browser check and fixed before release: changing the ratio or direction mid-session no longer

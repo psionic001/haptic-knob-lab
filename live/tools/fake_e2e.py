@@ -196,11 +196,9 @@ def main():
 
         r.cmd(cmd='listen')
         s = r.wait(lambda s: s['stage'] == 'listen')
-        r.cmd(cmd='feel', checklist=True)
-        time.sleep(0.3)
         s = r.status()
-        check('stage 3 refused before units are verified', s['stage'] == 'listen',
-              '; '.join(s['gates']))
+        check('counts per turn come from the drive (131072, gear ratio 1:1), no one-turn check',
+              s['units'].get('verified') and s['units'].get('counts_per_rev') == 131072, str(s['units']))
 
         # Units check: one turn by "hand"
         th0 = s['theta']
