@@ -1328,6 +1328,6 @@ function setFold(btn, open) {
   renderModePanel();
   requestAnimationFrame(frame);
 
-  window.HKL = { ctl, sim, ctl2, sim2, pair, hand, history, bridge, settingsPayload, renderModePanel, flash, doStop, setSafety, selectMode,
+  window.HKL = { ctl, sim, ctl2, sim2, pair, hand, history, bridge, settingsPayload, renderModePanel, flash, doStop, setSafety, selectMode, setSafetyOpen,
                  getGrip: () => gripObj.grip };   // used by live.js; also handy in the browser console
 })();

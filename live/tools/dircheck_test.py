@@ -1,8 +1,8 @@
 """
 v0.4.0 direction check against the FAKE drive(s), real worker process (no hardware, no network traffic).
   - stage 2 is refused until the check passes; a manual Normal/Reversed change needs the check again
-  - clockwise then anticlockwise, then the user confirms the needle; "No" saves nothing
-  - a drive that counts clockwise as negative is found and set to Reversed by the check itself
+  - clockwise sets the direction, anticlockwise confirms it; it passes by itself (no question)
+  - a factory-set drive reading backwards asks for one more clockwise turn, then is set to Reversed
   - two knobs: each in turn; turning the wrong knob is pointed out
   - "today + same drives": a check from yesterday, or with a different drive setting, is not accepted
 Run:  python tools/dircheck_test.py
@@ -51,9 +51,11 @@ def run_check(r, knobs, hw_signs=None):
     for k in range(knobs):
         sgn_before = (hw_signs or [1, 1])[k]
         turn(r, 45 * sgn_before, k)                 # a real clockwise turn
+        if sgn_before < 0:                          # a factory-set drive reading backwards: asked once more
+            turn(r, 45 * sgn_before, k)
         r.wait(lambda s: s['dirCheck'].get('phase') != 'cw' or s['dirCheck'].get('knob') != k, 2)
         turn(r, -45, k)                             # now in the corrected frame: anticlockwise
-        r.wait(lambda s: s['dirCheck'].get('phase') == 'confirm' or s['dirCheck'].get('knob', 0) > k, 2)
+        r.wait(lambda s: s['dirCheck']['ok'] or s['dirCheck'].get('knob', 0) > k, 2)
 
 
 def main():
@@ -81,22 +83,19 @@ def main():
         s = r.status()
         check('clockwise again is pointed out', 'clockwise again' in s['dirCheck'].get('hint', ''), s['dirCheck'].get('hint'))
         turn(r, -45)
-        s = r.wait(lambda s: s['dirCheck'].get('phase') == 'confirm', 2)
-        check('anticlockwise -> asks to confirm the needle', s['dirCheck'].get('phase') == 'confirm')
-        r.cmd(cmd='dirCheck', action='no')
-        time.sleep(0.3)
-        s = r.status()
-        check('"No" saves nothing', not s['dirCheck']['ok'] and not s['dirCheck'].get('running'))
-        run_check(r, 1)
-        r.cmd(cmd='dirCheck', action='yes')
         s = r.wait(lambda s: s['dirCheck']['ok'], 2)
-        check('"Yes" passes the check', s['dirCheck']['ok'] and not s['units'].get('reversed'))
+        check('anticlockwise -> passes by itself, no question', s['dirCheck']['ok'] and not s['dirCheck'].get('running')
+              and not s['units'].get('reversed'), s['dirCheck'])
+        r.cmd(cmd='dirCheck', action='start')
+        r.wait(lambda s: s['dirCheck'].get('running'))
+        r.cmd(cmd='dirCheck', action='cancel')
+        time.sleep(0.3)
+        check('a cancelled re-check keeps the earlier pass', r.status()['dirCheck']['ok'])
         r.cmd(cmd='reverse', on=True)
         time.sleep(0.3)
         check('a manual direction change needs the check again', not r.status()['dirCheck']['ok'])
         r.cmd(cmd='reverse', on=False)
         run_check(r, 1)
-        r.cmd(cmd='dirCheck', action='yes')
         r.wait(lambda s: s['dirCheck']['ok'], 2)
         r.cmd(cmd='listen')
         s = r.wait(lambda s: s['stage'] == 'listen', 3)
@@ -115,14 +114,20 @@ def main():
         r.cmd(cmd='connect', fake=True)
         r.wait(lambda s: s['stage'] == 'look')
         time.sleep(0.3)
-        run_check(r, 1, hw_signs=[-1])
+        r.cmd(cmd='dirCheck', action='start')
+        r.wait(lambda s: s['dirCheck'].get('running'))
+        turn(r, -45)
         s = r.status()
-        check('backwards drive found: Reversed set by the check', s['units'].get('reversed') is True
-              and s['dirCheck'].get('phase') == 'confirm', s['dirCheck'])
+        check('factory drive reading backwards: asked to turn clockwise once more', s['dirCheck'].get('phase') == 'cw'
+              and 'CLOCKWISE' in s['dirCheck'].get('hint', '') and not s['units'].get('reversed'), s['dirCheck'])
+        turn(r, -45)
+        s = r.wait(lambda s: s['dirCheck'].get('phase') == 'ccw', 2)
+        check('second clockwise agrees: Reversed set by the check', s['units'].get('reversed') is True, s['dirCheck'])
         check('and the user is told it is unusual (C00.01 / 607E named)',
               any('BACKWARDS' in str(e) and 'C00.01' in str(e) for e in s['events']))
-        r.cmd(cmd='dirCheck', action='yes')
-        r.wait(lambda s: s['dirCheck']['ok'], 2)
+        turn(r, -45)
+        s = r.wait(lambda s: s['dirCheck']['ok'], 2)
+        check('anticlockwise then passes', s['dirCheck']['ok'])
         r.cmd(cmd='listen')
         s = r.wait(lambda s: s['stage'] == 'listen', 3)
         check('then stage 2 is allowed', s['stage'] == 'listen')
@@ -144,9 +149,6 @@ def main():
         r.cmd(cmd='dirCheck', action='cancel')
         time.sleep(0.2)
         run_check(r, 2)
-        s = r.status()
-        check('two knobs: both checked, then the needle question', s['dirCheck'].get('phase') == 'confirm', s['dirCheck'])
-        r.cmd(cmd='dirCheck', action='yes')
         s = r.wait(lambda s: s['dirCheck']['ok'], 2)
         check('two knobs: check passed, both Normal', s['dirCheck']['ok'] and s['dirCheck']['n'] == 2
               and s['dirCheck']['reversed'] == [False, False])

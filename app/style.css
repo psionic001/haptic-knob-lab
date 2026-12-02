@@ -242,6 +242,9 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .dircheck .dc-step:empty { display: none; }
 .dircheck .dc-hint { color: var(--amber, #f5b942); margin-top: 4px; }
 .dircheck .dc-bar { height: 5px; margin-top: 6px; border-radius: 3px; background: #1b2540; overflow: hidden; }
+.dircheck.dc-active { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
+.dircheck.dc-active .dc-step { font-size: 14px; }
+.lk-body > .dircheck:first-child, #lkBody > .dircheck:first-child { margin-top: 0; margin-bottom: 8px; }
 .dircheck .dc-bar span { display: block; height: 100%; width: 0; background: var(--teal, #2dd4bf); transition: width .1s; }
 .gates { white-space: pre-line; margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px; color: var(--amber); border: 1px solid #6b4a12; background: rgba(245,158,11,.07); }
 .check-list { margin-top: 10px; display: grid; gap: 5px; font-size: 12px; }

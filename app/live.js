@@ -76,6 +76,9 @@
     if (!connected()) return null;
     const real = st.source === 'drive';
     const turn = real ? 'Turn the real knob by hand.' : 'Drag the knob with the mouse (fake drive).';
+    const dcs = st.dirCheck || {};
+    if (st.stage === 'look' && (dcs.running || !dcs.ok)) return 'DIRECTION CHECK: ' + dcText(dcs, false);
+    if (st.stage === 'look' && dcs.justPassed) return 'Direction check passed ✓ (' + dcDirs(dcs) + ').';
     if (st.stage === 'look') return 'Stage 1, read only. ' + turn + ' The angle shown comes from the drive.';
     if (st.stage === 'listen') return 'Stage 2: the drive ignores all commands. ENABLE runs the maths in shadow so you can see what it would do. ' + turn;
     if (st.stage === 'feel' && st.state === 'disabled') return 'Stage 3: drive ready, power stage off. Press ENABLE, then ' + (real ? 'turn the knob.' : 'drag the knob.');
@@ -206,7 +209,14 @@
       before you power off, so the motor goes back to 112 Hz for the rig.</span></label>`;
   const listenMsg = () => ({ cmd: 'listen', leaveRunaway: leaveRun(), speedLoop: { on: spdOn(), hz: spdHz() }, torqueFilterHz: (st && st.twoKnob) ? null : (tfHz || null) });
   const autoMsg = (t) => { const e = $('lkAuto'); if (!e) return; e.textContent = t || ''; e.hidden = !t; };
-  function autoStart(enable) { auto = { t0: Date.now(), sent: {}, seen: false, lookAt: 0, enable: !!enable }; autoMsg('Starting: connecting…'); }
+  function autoStart(enable) { auto = { t0: Date.now(), sent: {}, seen: false, lookAt: 0, enable: !!enable }; autoMsg('Starting: connecting…'); focusLink(); }
+  // v0.4.0 (psionic001, 2 Dec): after Start, fold the Safety panel away so the Drive link (and the direction
+  // check at its top) is in view. The Safety summary line stays visible; click it to open the panel again.
+  function focusLink() {
+    if (H.setSafetyOpen) H.setSafetyOpen(false);
+    const fb = $('lkFoldBody'); if (fb && fb.hidden) { fb.hidden = false; setFold($('lkFold'), true); }
+    setTimeout(() => { const c = $('lkFold') && $('lkFold').closest('.card'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 50);
+  }
   function autoStop(msg) { auto = null; autoMsg(msg || ''); if (msg) H.flash(msg); }
   function autoStep(stage) {
     if (!auto || !st) return;
@@ -315,12 +325,12 @@
            `<p class="desc"><b>First time on this PC:</b> the bring-up wizard takes you through each step.</p>
            <div class="lk-row">${btn('lkWizard', 'Start bring-up wizard', 'btn-set')}${btn('lkFake', 'Fake drive (test)')}</div>`;
     } else if (stage === 'look') {
-      h = `<p class="desc">Read only: mailbox reads of the position and settings. The drive cannot be enabled in this stage.</p>
+      h = `${dcHTML('lk')}
+           <p class="desc">Read only: mailbox reads of the position and settings. The drive cannot be enabled in this stage.</p>
            <div class="kvs">${row('Device', 'lkName')}${row('Drive state', 'lkDs')}${row('Fault', 'lkFault')}
              ${row('Position', 'lkPos')}${row('C06.20 runaway protection', 'lkRun')}${row('C13.05 sync mode', 'lkSync')}
              ${row('Max torque 6072h', 'lk6072')}${row('Gear ratio 6091h', 'lkGear')}${row('C01.03 torque filter', 'lkTfNow')}</div>
            ${unitsBlock()}${st && st.twoKnob ? knobBBlock() : ''}
-           ${dcHTML('lk')}
            <div class="lk-row" id="lkPendRow" hidden>${btn('lkRestore', 'Put back drive settings', 'btn-feel')}</div>
            ${runBox()}${spdBox()}${tfBox()}
            <div class="lk-row">${btn('lkListen', 'Next: stage 2 (1 kHz link)', 'btn-set')}${btn('lkDisc', 'Disconnect')}</div>`;
@@ -362,10 +372,10 @@
     on('lkConnect', () => {
       const a = $('lkAdapter').value;
       if (!a) { H.flash('Choose the adapter first'); return; }
-      localStorage.setItem('hkl-adapter', a);
+      localStorage.setItem('hkl-adapter', a); focusLink();
       post({ cmd: 'connect', fake: false, ifname: a });
     });
-    on('lkFake', () => { if (!guided() && localStorage.getItem(WZ_DONE)) autoStart(); post({ cmd: 'connect', fake: true }); });
+    on('lkFake', () => { if (!guided() && localStorage.getItem(WZ_DONE)) autoStart(); else focusLink(); post({ cmd: 'connect', fake: true }); });
     on('lkQuick', () => {
       const a = $('lkAdapter').value;
       if (!a) { H.flash('Choose the adapter first'); return; }
@@ -433,33 +443,33 @@
       <div class="kv"><span>Direction check</span><b id="${p}DcState">–</b></div>
       <div class="dc-step" id="${p}DcStep"></div>
       <div class="dc-bar"><span id="${p}DcBar"></span></div>
-      <div class="lk-row">${btn(p + 'DcStart', 'Check direction', 'btn-set')}${btn(p + 'DcYes', 'Yes, both ways', 'btn-set')}${btn(p + 'DcNo', 'No')}</div>
+      <div class="lk-row">${btn(p + 'DcStart', 'Check direction', 'btn-set')}</div>
     </div>`;
   }
   function dcWire(p) {
     const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
     on(p + 'DcStart', () => post({ cmd: 'dirCheck', action: 'start' }));
-    on(p + 'DcYes', () => post({ cmd: 'dirCheck', action: 'yes' }));
-    on(p + 'DcNo', () => post({ cmd: 'dirCheck', action: 'no' }));
+  }
+  // What to do now, in words (also shown under the dials). The app decides the direction itself (psionic001,
+  // 2 Dec: "auto detect this rather than human input"): clockwise sets it, anticlockwise confirms it.
+  const dcName = (d, k) => d.n === 2 ? (k ? 'knob B' : 'knob A (drive 1, nearest the PC)') : 'the knob';
+  const dcDirs = d => (d.reversed || []).slice(0, d.n || 1).map((r, k) => (d.n === 2 ? (k ? 'B ' : 'A ') : '') + (r ? 'Reversed' : 'Normal')).join(', ');
+  function dcText(d, html) {
+    const b = t => html ? `<b>${t}</b>` : t.toUpperCase();
+    if (d.running && d.phase === 'cw') return `Look at the knob face and turn ${dcName(d, d.knob)} ${b('clockwise')} about a quarter turn.`;
+    if (d.running && d.phase === 'ccw') return `Now turn ${dcName(d, d.knob)} ${b('anticlockwise')} about a quarter turn.`;
+    return `Press Check direction${(d.n === 2 ? ' and turn each knob' : ' and turn the knob')} clockwise, then anticlockwise. Once a day; no torque.`;
   }
   function dcUpdate(p) {
     if (!$(p + 'DcState') || !st) return;
-    const d = st.dirCheck || {}, two = d.n === 2;
-    const nm = k => two ? (k ? 'knob B' : 'knob A') : 'the knob';
-    const dirs = (d.reversed || []).slice(0, d.n || 1).map((r, k) => (two ? (k ? 'B ' : 'A ') : '') + (r ? 'Reversed' : 'Normal')).join(', ');
-    set(p + 'DcState', d.running ? 'running…' : d.ok ? '✓ checked today (' + dirs + ')' : 'needed before stage 2', d.ok ? 'ok' : 'warn');
-    let step = '';
-    if (d.running && d.phase === 'cw') step = `Look at the knob face and turn <b>${nm(d.knob)}</b> <b>clockwise</b> about a quarter turn.`;
-    else if (d.running && d.phase === 'ccw') step = `Now turn <b>${nm(d.knob)}</b> <b>anticlockwise</b> about a quarter turn and watch its needle.`;
-    else if (d.running && d.phase === 'confirm') step = `Did ${two ? 'each needle' : 'the needle'} on screen go the same way as ${two ? 'its knob' : 'the knob'}, both ways?`;
-    else if (!d.ok) step = `Needed once a day and whenever the drives change. You'll turn ${two ? 'each knob' : 'the knob'} clockwise, then anticlockwise. No torque.`;
+    const d = st.dirCheck || {};
+    set(p + 'DcState', d.running ? 'turn the knob…' : d.ok ? '✓ checked today (' + dcDirs(d) + ')' : 'needed before stage 2', d.ok ? 'ok' : 'warn');
+    let step = d.running || !d.ok ? dcText(d, true) : '';
     if (d.hint) step += `<div class="dc-hint">${d.hint}</div>`;
     const e = $(p + 'DcStep'); if (e && e.innerHTML !== step) e.innerHTML = step;
-    const bar = $(p + 'DcBar'); if (bar) bar.style.width = (d.running && d.phase !== 'confirm' ? Math.round((d.progress || 0) * 100) : 0) + '%';
-    const show = (id, v) => { const b = $(p + id); if (b) b.hidden = !v; };
-    show('DcStart', !d.running || d.phase !== 'confirm');
+    const bar = $(p + 'DcBar'); if (bar) bar.style.width = (d.running ? Math.round((d.progress || 0) * 100) : d.ok ? 100 : 0) + '%';
+    const box = $(p + 'DcStep') && $(p + 'DcStep').closest('.dircheck'); if (box) box.classList.toggle('dc-active', !d.ok || !!d.running);
     if ($(p + 'DcStart')) $(p + 'DcStart').textContent = d.running ? 'Start again' : d.ok ? 'Check again' : 'Check direction';
-    show('DcYes', d.running && d.phase === 'confirm'); show('DcNo', d.running && d.phase === 'confirm');
   }
 
   function recBlock() {
@@ -601,8 +611,8 @@
       ready: () => !(st && st.stage === 'look') ? 'Connect first.' :
         (st.pending && st.pending.length) ? 'Put back the drive settings an earlier session left changed.' : true },
     { t: 'Direction', body: () => `
-        <p>The app works out which way the drive counts. Press <b>Check direction</b>, then follow the prompts:
-           turn the knob clockwise, then anticlockwise, and say whether the needle on screen followed.</p>
+        <p>The app works out which way the drive counts by itself. Press <b>Check direction</b>, then turn the knob
+           clockwise, then anticlockwise, as the prompts say. No torque.</p>
         ${dcHTML('wz')}
         <div class="wz-live" id="wzLive"></div>`,
       live: () => st && st.counts != null ? `Dial: <b>${r2d(st.theta - st.zero).toFixed(1)}°</b> from where you connected.` : '–',

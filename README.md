@@ -97,8 +97,8 @@ The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem
 - **STOP button or Space bar:** zero torque, power stage off.
 - **Exactly one EtherCAT device** on the cable (exactly two for the Two knob demo), or nothing starts. It can
   never drive a whole machine.
-- **Direction check** once a day, and whenever the drives change: the app works out which way each drive
-  counts and asks you to confirm the needle followed the knob. Stage 2 waits until it has passed.
+- **Direction check** once a day, and whenever the drives change: you turn each knob clockwise, then
+  anticlockwise, and the app works out which way each drive counts. Stage 2 waits until it has passed.
 - **Keep the app in front:** if its tab is hidden or the screen stops updating for 0.5 s, the drive stops.
 - **Lost frames, PC stalls, encoder jumps, drive faults:** all stop the drive.
 - **One drive setting changes while it runs:** C06.20 runaway protection is switched off, because a hand turning

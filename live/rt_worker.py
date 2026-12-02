@@ -168,6 +168,7 @@ class Worker:
         self.info2 = {}
         self.hands = None
         self.dc = None               # v0.4.0 direction check in progress (None = not running)
+        self.dc_done_t = 0.0
         self.q = cmd_q
         self.tel = TelemetryBuffer(shm_name)
         self.hb = hb
@@ -370,7 +371,7 @@ class Worker:
 
     # -- v0.4.0 direction check (psionic001, 2 Dec: "a check to turn CW or CCW ... for all users") ----------
     # Factory setting = Normal: a clockwise turn (looking at the knob) reads clockwise. The check sets Normal or
-    # Reversed from the encoder itself, then the user confirms each needle followed both ways. Stage 2 is refused
+    # Reversed from the encoder itself; the anticlockwise turn then confirms the needle follows both ways. Stage 2 is refused
     # until it has passed TODAY for the SAME drives (the A6 reports serial 0, so "same" = count + 607E polarity +
     # C00.01 forward direction + model codes). A stale saved direction (18 Nov) caused the 2 Dec counter-rotation.
     def dir_fingerprint(self):
@@ -412,27 +413,29 @@ class Worker:
                        'hint': '', 'found': {}}
             self.event('Direction check: turn %s CLOCKWISE about a quarter turn (look at the knob face).'
                        % self.dir_knob(0))
-        elif action == 'yes' and self.dc and self.dc['phase'] == 'confirm':
-            self.units['dir_checked'] = {'date': datetime.date.today().isoformat(), 'n': self.dc['n'],
-                                         'fp': self.dir_fingerprint()}
-            self.save_units()
-            names = ', '.join('%s %s' % ('B' if k else 'A', 'Reversed' if self.units.get(self.dir_key(k)) else 'Normal')
-                              for k in range(self.dc['n']))
-            self.event('Direction check passed (%s). Saved for today.' % names)
-            self.dc = None
-        elif action in ('no', 'cancel') and self.dc:
+        elif action == 'cancel' and self.dc:
             for key, v in self.dc['orig'].items():
                 self.units[key] = v
             for k in range(self.dc['n']):
                 self.dir_reframe(k)
             self.dc = None
-            self.event('Direction check cancelled: nothing saved.' if action == 'cancel' else
-                       'Direction check: the needle did not follow, nothing saved. Press "Check direction" and try '
-                       'again, turning slowly. If it still fails, note what the needle does and stop.', 'warn')
+            self.event('Direction check cancelled: nothing saved.')
+
+    def dir_pass(self):
+        # Clockwise set the direction; the anticlockwise turn then read anticlockwise in that direction, so the
+        # needle follows the knob both ways. No question for the user (psionic001, 2 Dec: "auto detect this").
+        n = self.dc['n']
+        self.units['dir_checked'] = {'date': datetime.date.today().isoformat(), 'n': n, 'fp': self.dir_fingerprint()}
+        self.save_units()
+        names = ', '.join(('%s ' % ('B' if k else 'A') if n == 2 else '') +
+                          ('Reversed' if self.units.get(self.dir_key(k)) else 'Normal') for k in range(n))
+        self.event('Direction check passed (%s). Saved for today.' % names)
+        self.dc = None
+        self.dc_done_t = time.perf_counter()
 
     def dir_step(self):
         dc = self.dc
-        if not dc or dc['phase'] == 'confirm':
+        if not dc:
             return
         k, cpr = dc['k'], self.units['counts_per_rev']
         raw = [self.dir_raw(j) for j in range(dc['n'])]
@@ -447,6 +450,17 @@ class Worker:
         if dc['phase'] == 'cw':
             if abs(deg[k]) >= DIR_TURN_DEG:
                 rev = deg[k] < 0                   # the drive counted the clockwise turn as negative
+                inf = self.info2 if k else self.info
+                factory = not inf.get('C00.01 forward direction') and not inf.get('Polarity 607E')
+                if rev and factory and not dc.get('again', {}).get(k):
+                    # A factory-set A6 counts clockwise as positive, so this is more likely an anticlockwise turn
+                    # than a backwards drive: ask for one more clockwise turn, and believe that one.
+                    dc.setdefault('again', {})[k] = True
+                    dc['base'][k] = raw[k]
+                    dc['hint'] = ('That turn read as anticlockwise. Look at the knob face and turn %s CLOCKWISE '
+                                  '(the way the hands of a clock go).' % self.dir_knob(k))
+                    self.event('Direction check: ' + dc['hint'], 'warn')
+                    return
                 self.units[self.dir_key(k)] = rev
                 dc['found'][k] = rev
                 self.dir_reframe(k)
@@ -472,12 +486,12 @@ class Worker:
                     dc['base'] = list(raw)
                     self.event('Direction check: now turn %s CLOCKWISE about a quarter turn.' % self.dir_knob(k + 1))
                 else:
-                    dc['phase'], dc['hint'] = 'confirm', ''
-                    self.event('Direction check: did each needle on screen follow its knob both ways? Press Yes or No.')
+                    self.dir_pass()
 
     def dir_status(self):
         dc = self.dc
         st = {'ok': self.dir_ok(), 'n': 2 if self.pairs else 1, 'checked': self.units.get('dir_checked'),
+              'justPassed': time.perf_counter() - self.dc_done_t < 4.0,
               'reversed': [bool(self.units.get('reversed')), bool(self.units.get('reversed2'))]}
         if dc:
             k = dc['k']
