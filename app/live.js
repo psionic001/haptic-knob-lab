@@ -100,6 +100,10 @@
     ctl.driveTqNm = (s.drive && s.drive.state === 'Operation enabled') ? (s.drive.torquePct || 0) / 100 * HK.C.RATED_NM
       : (s.drive && s.drive.state ? 0 : null);
     if (s.stage === 'look') ctl.out = ctl.effT = 0;
+    // (3 Dec) one drive found while the screen is on the Two knob demo: follow the worker's mode
+    if (!s.twoKnob && s.stage !== 'off' && ctl.mode === 'pair' && s.mode && s.mode !== 'pair') {
+      ctl.mode = s.mode; H.renderModePanel();
+    }
     // v0.4.0 Two knob demo: knob B and the pair state
     if (s.twoKnob && s.b) {
       const c2 = H.ctl2;
@@ -107,7 +111,6 @@
         if (k in s.b) c2[k] = s.b[k];
       if (s.stage === 'look') c2.out = c2.effT = 0;
       if (s.pair) Object.assign(H.pair.ps, s.pair);
-      if (ctl.mode !== 'pair') { ctl.mode = 'pair'; H.renderModePanel(); }
     }
     // fake hand
     const hs = hand.knob ? H.sim2 : sim;

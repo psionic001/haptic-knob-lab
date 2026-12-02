@@ -355,8 +355,8 @@ class Worker:
         """v0.4.0: second Controller + Pair. Both knobs run the 'pair' mode only."""
         cpr = self.ctl.C.COUNTS_PER_REV
         self.ctl2 = hk.Controller(hk.Const(counts_per_rev=int(cpr)))
-        self.ctl.set_mode('pair')
-        self.ctl2.set_mode('pair')
+        # (3 Dec) keep the mode on screen; knob B follows it in Pair.copy_settings (Free unless 'pair')
+        self.ctl2.set_mode('pair' if self.ctl.mode == 'pair' else 'free')
         self.pairc = hk.Pair(self.ctl, self.ctl2)
 
     def sgn(self, k=0):
@@ -688,6 +688,7 @@ class Worker:
     def cmd_connect(self, fake, ifname, pair=False):
         if self.stage != 'off':
             return
+        want_pair = bool(pair)
         try:
             if fake:
                 cls = dl.FakePairBus if pair else dl.FakeBus
@@ -696,7 +697,13 @@ class Worker:
             else:
                 if not ifname:
                     raise RuntimeError('Choose the EtherCAT network adapter first.')
-                self.bus = dl.EcatBus(ifname, n_drives=2 if pair else 1)
+                # (3 Dec) one or two drives, whichever is on the cable; the count sets the Two knob session,
+                # not the mode on screen (a one-knob mode on two drives runs on knob A)
+                self.bus = dl.EcatBus(ifname, n_drives=0)
+                ident = self.bus.open()
+                if bool(pair) and self.bus.n_drives == 1:
+                    self.event('Only one drive found: the Two knob demo needs two. Running one knob.', 'warn')
+                pair = self.bus.n_drives == 2
             self.fake = fake
             # v0.4.0 Two knob demo: a second drive state and Controller, both knobs in the 'pair' mode
             self.pairs = bool(pair)
@@ -704,6 +711,9 @@ class Worker:
             self.ctl2 = self.pairc = None
             if pair:
                 self.make_pair()
+                if want_pair:                  # connected from the Two knob demo: both knobs start in it
+                    self.ctl.set_mode('pair')
+                    self.ctl2.set_mode('pair')
             else:
                 if self.ctl.mode == 'pair':
                     self.ctl.set_mode('free')
@@ -720,7 +730,8 @@ class Worker:
             self.lost_total = self.overruns = self.stalls = 0
             self.gaps.clear()
             self.hand = {'held': False, 'from': 0.0, 'to': 0.0, 't0': 0.0, 'dt': 0.016, 'w': 0.0}
-            ident = self.bus.open()
+            if fake:
+                ident = self.bus.open()
             self.info = self.bus.read_info()
             self.info2 = self.bus.read_info(1) if pair else {}
             self.dc = None

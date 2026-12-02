@@ -131,6 +131,18 @@ try:
 except RuntimeError as e:
     check('a normal session refuses 2 devices', True, str(e)[:70])
 
+# --- (3 Dec) the app's connect: one or two drives, whichever is on the cable (n_drives=0)
+for n, want in ((1, 1), (2, 2), (3, None), (6, None)):
+    N_ON_CABLE[0] = n
+    try:
+        x = bus(0)
+        x.open()
+        got = x.n_drives
+    except RuntimeError as e:
+        got = None
+    check('auto count with %d device(s): %s' % (n, 'runs %d knob(s)' % want if want else 'refused'), got == want, got)
+N_ON_CABLE[0] = 2
+
 # --- a full session
 calls.clear()
 b = bus()

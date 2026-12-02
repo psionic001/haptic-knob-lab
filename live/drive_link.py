@@ -214,8 +214,8 @@ class EcatBus:
     kind = 'A6 drive'
 
     def __init__(self, ifname, cycle_ns=1_000_000, n_drives=1):
-        if n_drives not in (1, 2):
-            raise ValueError('n_drives must be 1 or 2')
+        if n_drives not in (0, 1, 2):          # 0 (3 Dec): one or two, whichever is on the cable
+            raise ValueError('n_drives must be 0, 1 or 2')
         self.ifname = ifname
         self.cycle_ns = cycle_ns
         self.n_drives = n_drives
@@ -238,6 +238,11 @@ class EcatBus:
         n = m.config_init()
         if n <= 0:
             raise RuntimeError('No EtherCAT drive found on this adapter. Check the cable and drive power.')
+        if self.n_drives == 0:
+            if n not in (1, 2):
+                raise RuntimeError('Found %d EtherCAT devices. This app only runs with ONE drive (one knob) or TWO '
+                                   'drives (two knobs) on the cable, so it can never command the rig.' % n)
+            self.n_drives = n
         if self.n_drives == 1 and n != 1:
             raise RuntimeError('Found %d EtherCAT devices. This app only runs with exactly ONE drive on the '
                                'cable (the bench motor), so it can never command the rig.' % n)
