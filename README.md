@@ -73,16 +73,20 @@ Then:
 2. Close any other EtherCAT program (only one program can own the port).
 3. Double-click `Start Haptic Knob Lab LIVE.bat`. A small server starts on this PC only (http://127.0.0.1:8794)
    and the app opens in your browser.
-4. The first time, the **Drive link** panel offers a **bring-up wizard**. It walks you through each stage below,
+4. The first time, the **Drive link** panel offers a **set-up wizard**. It walks you through each stage below,
    one step at a time, ending with first torque at a 5 % cap.
+5. After that, just press **ENABLE** (top right). The app connects, asks you to turn the knob (or both knobs) a
+   quarter turn clockwise so it knows which way the drive counts, checks the link, and switches on. **STOP** or
+   Space switches off. Press **Disconnect** before you switch the drive off.
 
 ## How it works
 
-The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem). It connects in three stages:
+The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem). ENABLE takes it through three
+stages by itself, and each one has to pass before the next:
 
 | Stage | What is sent to the drive | Can the motor make torque? |
 |---|---|---|
-| **1 Look** | Reads only: position, status, a few settings. Then the **direction check**: turn the knob clockwise, then anticlockwise. | No. |
+| **1 Look** | Reads only: position, status, a few settings. Then the **direction check**: turn the knob a quarter turn clockwise. | No. |
 | **2 Listen** | The 1 kHz link in SAFE-OP. The app runs its maths in "shadow": turn the knob and the gauges show what it would send. | No. The drive ignores outputs in SAFE-OP. |
 | **3 Feel** | OP: torque and torque limits every 1 ms. | Only after ENABLE **and** a hand turning the knob 1°. |
 
@@ -97,8 +101,8 @@ The app talks to the drive over EtherCAT at 1 kHz, from Python on the PC (pysoem
 - **STOP button or Space bar:** zero torque, power stage off.
 - **Exactly one EtherCAT device** on the cable (exactly two for the Two knob demo), or nothing starts. It can
   never drive a whole machine.
-- **Direction check** once a day, and whenever the drives change: you turn each knob clockwise, then
-  anticlockwise, and the app works out which way each drive counts. Stage 2 waits until it has passed.
+- **Direction check** once a day, and whenever the drives change: you turn each knob a quarter turn clockwise
+  and the app works out which way each drive counts. Nothing goes further until it has passed.
 - **Keep the app in front:** if its tab is hidden or the screen stops updating for 0.5 s, the drive stops.
 - **Lost frames, PC stalls, encoder jumps, drive faults:** all stop the drive.
 - **One drive setting changes while it runs:** C06.20 runaway protection is switched off, because a hand turning

@@ -1,3 +1,5 @@
+/* v0.4.0: [hidden] always wins (.lk-row's display:flex was showing hidden rows, e.g. "Put back drive settings") */
+[hidden] { display: none !important; }
 :root {
   --bg: #080c18;
   --bg2: #0d1426;
@@ -246,6 +248,13 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .dircheck.dc-active .dc-step { font-size: 14px; }
 .lk-body > .dircheck:first-child, #lkBody > .dircheck:first-child { margin-top: 0; margin-bottom: 8px; }
 .dircheck .dc-bar span { display: block; height: 100%; width: 0; background: var(--teal, #2dd4bf); transition: width .1s; }
+.dircheck .dc-bars { display: grid; gap: 5px; margin-top: 6px; }
+.dircheck .dc-bars:empty { display: none; }
+.dircheck .dc-row { display: flex; align-items: center; gap: 6px; }
+.dircheck .dc-row em { font-style: normal; font-size: 11px; font-weight: 700; color: var(--dim); width: 10px; }
+.dircheck .dc-row i { font-style: normal; font-size: 12px; color: var(--teal); }
+.dircheck .dc-bars .dc-bar { flex: 1; margin-top: 0; height: 8px; }
+.lk-bench { margin-top: 4px; }
 .gates { white-space: pre-line; margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px; color: var(--amber); border: 1px solid #6b4a12; background: rgba(245,158,11,.07); }
 .check-list { margin-top: 10px; display: grid; gap: 5px; font-size: 12px; }
 .check-list b { color: var(--text); font-weight: 600; }

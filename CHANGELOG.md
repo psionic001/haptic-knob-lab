@@ -13,10 +13,16 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
   - The app accepts exactly two EtherCAT devices only for this demo; normal sessions still need exactly one.
     C06.20 is recorded and put back on both drives. Speed mode and the torque-filter test are off for two knobs.
   - Its own stage 3 checklist: round, smooth knobs on both shafts, and everyone can reach STOP.
-- **Direction check** (stage 1): turn each knob clockwise, then anticlockwise. The app works out Normal or
-  Reversed from the encoder itself (factory setting = Normal), with no question to answer, and refuses stage 2
-  until the check has passed today for the same drives. Start folds the Safety panel away and shows the check at
-  the top of the Drive link panel and under the dials. The manual Normal/Reversed buttons are gone. Found on the
+- **Just ENABLE and STOP.** After the first-run set-up wizard, ENABLE connects, checks and switches on by
+  itself; STOP switches off. The stage buttons, the Start button, Guided mode, the daily bench checklist and
+  "Back to stage 2" are gone from the screen (the app still passes every stage and safety gate on its own).
+  Kept: alerts, faults, the Safety panel (folded while connecting), a one-line bench reminder, "Put back drive
+  settings", Disconnect.
+- **Direction check:** "Turn both knobs a quarter turn clockwise" (or "the knob"). The app works out Normal or
+  Reversed from each turn itself (factory setting = Normal), says so if a knob went the wrong way, and has a
+  Start again button. Needed once a day and whenever the drives change. The manual Normal/Reversed buttons are
+  gone.
+- Fixed: "Put back drive settings" (and other hidden rows) showed even when there was nothing to put back. Found on the
   bench: a direction saved weeks earlier for another drive made two linked knobs turn against each other.
 - Found in the browser check and fixed before release: changing the ratio or direction mid-session no longer
   makes knob B jump, and at the 5 % bring-up cap the keys now spring back (their spring was weaker than the
