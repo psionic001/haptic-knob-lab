@@ -872,11 +872,14 @@ function setFold(btn, open) {
       }
       const band = R - 22;
       if (kind === 3 && k === 1) {                 // the obstacle only the robot can touch
-        const W = d2r(p.wall);
+        const W = d2r(p.wall), notch = p.obst === 2;
         g.lineWidth = 10; g.lineCap = 'butt';
-        g.strokeStyle = p.obst ? 'rgba(245,158,11,.55)' : 'rgba(239,68,68,.75)'; arc(g, cx, cy, band, W, W + d2r(50)); g.stroke();
+        g.strokeStyle = notch ? 'rgba(45,212,191,.6)' : p.obst ? 'rgba(245,158,11,.55)' : 'rgba(239,68,68,.75)';
+        if (notch) arc(g, cx, cy, band, W - d2r(6), W + d2r(6)); else arc(g, cx, cy, band, W, W + d2r(50));
+        g.stroke();
         g.fillStyle = COL.dim; g.font = '600 11px Segoe UI'; g.textAlign = 'center';
-        const [lx, ly] = P(cx, cy, band - 20, W + d2r(25)); g.fillText(p.obst ? 'sponge' : 'wall', lx, ly);
+        const [lx, ly] = P(cx, cy, band - 20, W + d2r(notch ? 0 : 25));
+        g.fillText(notch ? 'notch' : p.obst ? 'sponge' : 'wall', lx, ly);
       }
       if (keys) {                                  // the key's travel, click-in zone and stops
         const K0 = d2r(p.key);
@@ -947,17 +950,20 @@ function setFold(btn, open) {
     if (ps.free) {
       centre('UNLOCKED', 'set both knobs, then', COL.amber, 'press LOCK BOTH HERE');
     } else if (kind === 2) {                       // tug of war: the rope
-      const L = Math.max(1, p.line), x = clamp(r2d(ps.rope || 0) / L, -1.2, 1.2), bw = Math.min(170, w * 0.2);
-      let big = 'PULL!', small = 'Both turn clockwise', colr = COL.teal;
+      const shake = p.tmode === 1;
+      const L = shake ? 90 : Math.max(1, p.line), x = clamp(r2d(ps.rope || 0) / L, -1.2, 1.2), bw = Math.min(170, w * 0.2);
+      let big = shake ? 'HANDSHAKE' : 'PULL!', small = shake ? 'Feel each other push' : 'Both turn clockwise', colr = COL.teal;
       if (!both) { big = '—'; small = ctl.state === 'disabled' ? 'Press ENABLE' : 'Turn a knob to start'; colr = COL.dim; }
       else if (ps.tug === 'won') { big = (ps.winner === 'A' ? 'PLAYER A' : 'PLAYER B') + ' WINS'; small = 'next round in a moment'; colr = COL.green; }
       g.fillStyle = colr; g.font = `800 ${Math.round(Math.min(24, w * 0.03))}px Segoe UI`; g.fillText(big, mx, cy - 34);
       g.fillStyle = '#22304f'; g.fillRect(mx - bw / 2, cy - 6, bw, 8);
-      g.fillStyle = COL.red; g.fillRect(mx - bw / 2 - 2, cy - 12, 3, 20); g.fillRect(mx + bw / 2 - 1, cy - 12, 3, 20);
+      if (!shake) { g.fillStyle = COL.red; g.fillRect(mx - bw / 2 - 2, cy - 12, 3, 20); g.fillRect(mx + bw / 2 - 1, cy - 12, 3, 20); }
       g.fillStyle = '#fff'; g.beginPath(); g.arc(mx - x * bw / 2, cy - 2, 7, 0, TAU); g.fill();
       g.fillStyle = COL.dim; g.font = '600 12px Segoe UI';
       g.fillText(small, mx, cy + 22);
-      g.fillText(`A ${ps.winsA || 0} : ${ps.winsB || 0} B`, mx, cy + 42);
+      const hc = p.hcap > 0 ? `handicap ${p.hcap} % helps ${p.hfor ? 'B' : 'A'}` : '';
+      if (!shake) g.fillText(`A ${ps.winsA || 0} : ${ps.winsB || 0} B`, mx, cy + 42);
+      if (hc) { g.fillStyle = COL.amber; g.fillText(hc, mx, cy + (shake ? 42 : 60)); }
     } else if (kind === 3) {                       // remote surgery
       const tw = r2d(ps.err || 0);
       centre(`${p.delay} ms delay`, p.delay ? 'each side sees the other late' : 'try 100-200 ms', p.delay > 60 ? COL.amber : COL.teal,
@@ -969,6 +975,7 @@ function setFold(btn, open) {
       else if (ps.rearm) { big = 'LOCKED'; small = 'turn A off its number'; colr = COL.amber; }
       else if (ps.sp === 'B') { big = 'NOW B'; small = 'B: find yours. A: hold still!'; colr = COL.amber; }
       centre(big, small, colr, `opened ${ps.opens || 0} · scrambled ${ps.scrambles || 0}`);
+      if (p.geared) { g.fillStyle = COL.amber; g.font = '600 12px Segoe UI'; g.fillText('geared together: hold yours firm', mx, cy + 52); }
     } else if (!keys) {
       g.fillStyle = COL.text; g.font = '800 20px Segoe UI';
       g.fillText(`${p.ratio} : 1`, mx, cy - 26);

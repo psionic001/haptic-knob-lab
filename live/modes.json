@@ -834,8 +834,27 @@
      ]
     },
     {
+     "k": "tmode",
+     "label": "Play",
+     "type": "choice",
+     "def": 0,
+     "for": [
+      2
+     ],
+     "options": [
+      {
+       "v": 0,
+       "label": "Contest (win line)"
+      },
+      {
+       "v": 1,
+       "label": "Handshake (just feel)"
+      }
+     ]
+    },
+    {
      "k": "line",
-     "label": "Win line",
+     "label": "Win line (contest)",
      "min": 30,
      "max": 180,
      "step": 5,
@@ -843,6 +862,37 @@
      "unit": "°",
      "for": [
       2
+     ]
+    },
+    {
+     "k": "hcap",
+     "label": "Handicap",
+     "min": 0,
+     "max": 75,
+     "step": 5,
+     "def": 0,
+     "unit": " %",
+     "for": [
+      2
+     ]
+    },
+    {
+     "k": "hfor",
+     "label": "Handicap helps",
+     "type": "choice",
+     "def": 0,
+     "for": [
+      2
+     ],
+     "options": [
+      {
+       "v": 0,
+       "label": "Player A"
+      },
+      {
+       "v": 1,
+       "label": "Player B"
+      }
      ]
     },
     {
@@ -873,6 +923,10 @@
       {
        "v": 1,
        "label": "Soft sponge"
+      },
+      {
+       "v": 2,
+       "label": "Notch"
       }
      ]
     },
@@ -922,6 +976,25 @@
      "unit": "%",
      "for": [
       4
+     ]
+    },
+    {
+     "k": "geared",
+     "label": "Dials",
+     "type": "choice",
+     "def": 0,
+     "for": [
+      4
+     ],
+     "options": [
+      {
+       "v": 0,
+       "label": "Separate"
+      },
+      {
+       "v": 1,
+       "label": "Geared together (harder)"
+      }
      ]
     }
    ]

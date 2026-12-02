@@ -41,6 +41,17 @@ S.append(scen({'kind': 4, 'nA': 30, 'nB': 70, 'click': 60}, 5000,
 S.append(scen({'kind': 4, 'nA': 30, 'nB': 70, 'click': 60}, 12000,              # open, re-lock, A off and back
               lambda t: 2 * min(t, 0.1) * 10 + ramp(0.3, 0.9, 106)(t) + ramp(9, 9.3, 20)(t) - ramp(9.6, 9.9, 20)(t),
               lambda t: ramp(1.8, 2.6, 252)(t)))
+# v0.4.0 round 2 (2 Dec): tug handicap both ways, handshake, surgery notch, geared two-person safe
+for hfor in (0, 1):
+    S.append(scen({'kind': 2, 'stiff': 70, 'line': 60, 'hcap': 50, 'hfor': hfor, 'tmode': 0}, 5000,
+                  lambda t: 2 * min(t, 0.1) * 10 + ramp(0.5, 1.5, 200)(t) + 30 * math.sin(4 * t), lambda t: ramp(0.5, 1.0, 40)(t)))
+S.append(scen({'kind': 2, 'stiff': 50, 'line': 30, 'hcap': 25, 'hfor': 0, 'tmode': 1}, 4000,
+              lambda t: 2 * min(t, 0.1) * 10 + 120 * math.sin(2 * t), lambda t: 60 * math.sin(1.5 * t)))
+S.append(scen({'kind': 3, 'stiff': 60, 'delay': 30, 'obst': 2, 'wall': 40}, 3000,
+              lambda t: 2 * min(t, 0.1) * 10 + ramp(0.3, 1.5, 70)(t), lambda t: ramp(0.4, 1.6, 50)(t)))
+S.append(scen({'kind': 4, 'nA': 30, 'nB': 70, 'click': 60, 'geared': 1}, 6000,
+              lambda t: 2 * min(t, 0.1) * 10 + ramp(0.3, 0.9, 106)(t),
+              lambda t: ramp(1.8, 2.6, 252)(t) + 20 * math.sin(3 * t)))
 with open(os.path.join(HERE, 'pair_parity.json'), 'w') as f:
     json.dump(S, f)
 

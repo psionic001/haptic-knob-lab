@@ -10,6 +10,10 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
   - **Two-key launch:** each knob is a spring-loaded key with an end stop. Both keys must click in within a
     set time (0.5 s by default) to LAUNCH; otherwise it fails with a buzz and both keys spring back.
   - **Tug of war, Remote surgery (0-200 ms delay, wall or sponge), Two-person safe:** the other three demos.
+  - **The rest of the original five ideas:** Tug of war gets a **Handshake** mode (no line, no score) and a
+    **Handicap** slider (0-75 %, helps A or B: a lighter gear, passive like the gearbox; simulator: at 50 % the
+    helped knob gets exactly half the pull). Remote surgery gets a **Notch** obstacle. Two-person safe gets
+    **Geared together**: a 10-degree slipping clutch links the dials, so both must hold firm.
   - **Unlock / lock zero:** the first press takes all torque off both knobs so each can be turned to its start;
     the second press sets both zeros there and links them again (it used to zero them where they stood).
   - **Gearbox fix:** at 8:1, turning knob B by hand took 0.4-0.75 N.m (bench: "too hard"), because B feels

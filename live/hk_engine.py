@@ -1186,6 +1186,9 @@ PAIR_VFF = 0.6                                     # gearbox speed matching for 
 TUG_SLIP, TUG_PAUSE_S = 90, 1.5
 SURG_HIST, SURG_SLIP = 256, 90
 SAFE2_HOLD_S, SAFE2_OPEN_S = 0.6, 5
+TUG_HCAP_MAX = 0.75                                # tug handicap: at most a 4:1 lighter gear (see engine.js)
+SURG_NOTCH_DEG = 6
+SAFE2_GEAR_SLIP, SAFE2_GEAR_STIFF = 10, 40
 
 
 def fric_assist(T, w):
@@ -1306,6 +1309,7 @@ class Pair:
         live = a.state == 'active' and b.state == 'active'
         C = a.C
         a.st.pairLim = 0.0
+        b.st.pairLim = 0.0
         t = a.time
         TA = TB = 0.0
         if ps.free:
@@ -1319,12 +1323,37 @@ class Pair:
                 TA = clamp(TA + fric_assist(TA, a.w) + lead, -capA, capA)
                 a.st.pairLim = abs(to_rpm(b.w)) * max(1, p['ratio']) * 1.15
         elif p['kind'] == 2:
-            if not live or (ps.tug == 'won' and t - ps.wonT > TUG_PAUSE_S):
+            # tug of war / handshake, with handicap (see engine.js)
+            h = clamp(p['hcap'] / 100, 0, TUG_HCAP_MAX)
+            sA = 1 if p['hfor'] else 1 - h
+            sB = 1 - h if p['hfor'] else 1
+            shake = p['tmode'] == 1
+            if not live or (ps.tug == 'won' and (shake or t - ps.wonT > TUG_PAUSE_S)):
                 ps.tug, ps.r0A, ps.r0B, ps.g = 'play', thA, thB, None
-            ps.rope = ((thA - ps.r0A) - (thB - ps.r0B)) / 2
+            ps.rope = (sA * (thA - ps.r0A) - sB * (thB - ps.r0B)) / 2
             if ps.tug == 'play':
-                TA, TB = self._link(thA, thB, -1, TUG_SLIP, p['stiff'], live, capA, capB)
-                if live and abs(ps.rope) >= d2r(p['line']):
+                x = sA * thA + sB * thB
+                key = sA + 2 * sB
+                if not live or ps.g != key:
+                    ps.off = x - (ps.err if (live and ps.g is not None) else 0.0)
+                ps.g = key if live else None
+                e = x - ps.off
+                slip = d2r(TUG_SLIP)
+                if e > slip:
+                    ps.off += e - slip
+                    e = slip
+                elif e < -slip:
+                    ps.off += e + slip
+                    e = -slip
+                F = -(PAIR_KMAX * p['stiff'] / 100 * e + PAIR_DFRAC * C.C_STABLE * (sA * a.w + sB * b.w))
+                TA, TB = clamp(sA * F, -capA, capA), clamp(sB * F, -capB, capB)
+                ps.err = e
+                if h > 0:
+                    if p['hfor']:
+                        b.st.pairLim = abs(to_rpm(a.w)) / sB * 1.15
+                    else:
+                        a.st.pairLim = abs(to_rpm(b.w)) / sA * 1.15
+                if live and not shake and abs(ps.rope) >= d2r(p['line']):
                     ps.tug, ps.wonT, ps.winner = 'won', t, ('A' if ps.rope > 0 else 'B')
                     if ps.rope > 0:
                         ps.winsA += 1
@@ -1359,12 +1388,18 @@ class Pair:
             TB = -K * eB - Dl * b.w
             TA = -K * eA - Dl * a.w
             W = d2r(p['wall'])
-            if thB > W:
+            if p['obst'] == 2:
+                wn, u = d2r(SURG_NOTCH_DEG), thB - W
+                if abs(u) < wn:
+                    TB -= min(0.5 * capB, 0.25 * C.K_STABLE * wn) * math.sin(math.pi * u / wn) + 0.3 * C.C_STABLE * b.w
+            elif thB > W:
                 TB -= (0.08 if p['obst'] else 0.8) * C.K_STABLE * (thB - W) + 0.3 * C.C_STABLE * b.w
             TA, TB = clamp(TA, -capA, capA), clamp(TB, -capB, capB)
             ps.err = eB
         elif p['kind'] == 4:
-            ps.g, ps.err = None, 0.0
+            geared = bool(p['geared']) and ps.sp != 'open'
+            if not geared:
+                ps.g, ps.err = None, 0.0
             sp = TAU / 100
 
             def num(th):
@@ -1411,6 +1446,9 @@ class Pair:
                 AA, AB = amp(capA), amp(capB)
                 TA = -AA * math.sin(TAU * thA / sp) - C.settle_damp(AA * TAU / sp, a.w) * a.w
                 TB = -AB * math.sin(TAU * thB / sp) - C.settle_damp(AB * TAU / sp, b.w) * b.w
+            if geared:
+                gA, gB = self._link(thA, thB, 1, SAFE2_GEAR_SLIP, SAFE2_GEAR_STIFF, live, capA, capB)
+                TA, TB = clamp(TA + gA, -capA, capA), clamp(TB + gB, -capB, capB)
             TA += pulse_torque(a.st)
             TB += pulse_torque(b.st)
         else:

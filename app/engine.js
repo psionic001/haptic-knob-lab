@@ -244,7 +244,7 @@ const HK = (() => {
     // v0.4.0 (psionic001, 2 Dec): two knobs, one feel. Needs exactly two drives on the cable (live) or runs as two
     // virtual knobs (simulator). Both knobs use this mode together; the Pair class below links them.
     { id: 'pair', name: 'Two knob demo', sub: 'Two knobs, one feel',
-      desc: 'Linked shaft: turn either knob and the other follows; hold one and the other feels held. Reversed turns the second knob the other way, like meshed gears; a gear ratio makes knob A turn easily while knob B pushes that many times harder. Two-key launch: both keys must click into their end stop within the time window. Tug of war: two people, one knob each, both turn clockwise; drag the rope past the line to win. Remote surgery: knob A is your hand, knob B the robot; B can touch an obstacle A cannot, and added delay shows why remote surgery is hard. Two-person safe: each person dials their own number by feel, A first, then B while A holds.',
+      desc: 'Linked shaft: turn either knob and the other follows; hold one and the other feels held. Reversed turns the second knob the other way, like meshed gears; a gear ratio makes knob A turn easily while knob B pushes that many times harder. Two-key launch: both keys must click into their end stop within the time window. Tug of war: two people, one knob each, both turn clockwise; drag the rope past the line to win, or choose Handshake just to feel each other. Handicap gives the weaker player a lighter gear: they push less hard but turn further. Remote surgery: knob A is your hand, knob B the robot; B can touch an obstacle (wall, sponge or notch) A cannot, and added delay shows why remote surgery is hard. Two-person safe: each person dials their own number by feel, A first, then B while A holds. Geared together: the dials drag each other through a slipping clutch, so A has to hold firm while B dials.',
       params: [
         { k: 'kind', label: 'Demo', type: 'choice', def: 0,
           options: [{ v: 0, label: 'Linked shaft' }, { v: 1, label: 'Two-key launch' }, { v: 2, label: 'Tug of war' },
@@ -257,14 +257,21 @@ const HK = (() => {
         { k: 'key', label: 'Key turn', min: 45, max: 120, step: 5, def: 90, unit: '°', for: [1] },
         { k: 'window', label: 'Turn both within', min: 0.1, max: 2, step: 0.1, def: 0.5, unit: ' s', for: [1] },
         { k: 'spring', label: 'Key spring', min: 10, max: 100, step: 1, def: 40, unit: '%', for: [1] },
-        { k: 'line', label: 'Win line', min: 30, max: 180, step: 5, def: 90, unit: '°', for: [2] },
+        { k: 'tmode', label: 'Play', type: 'choice', def: 0, for: [2],
+          options: [{ v: 0, label: 'Contest (win line)' }, { v: 1, label: 'Handshake (just feel)' }] },
+        { k: 'line', label: 'Win line (contest)', min: 30, max: 180, step: 5, def: 90, unit: '°', for: [2] },
+        { k: 'hcap', label: 'Handicap', min: 0, max: 75, step: 5, def: 0, unit: ' %', for: [2] },
+        { k: 'hfor', label: 'Handicap helps', type: 'choice', def: 0, for: [2],
+          options: [{ v: 0, label: 'Player A' }, { v: 1, label: 'Player B' }] },
         { k: 'delay', label: 'Added delay', min: 0, max: 200, step: 5, def: 0, unit: ' ms', for: [3] },
         { k: 'obst', label: 'Obstacle at knob B', type: 'choice', def: 0, for: [3],
-          options: [{ v: 0, label: 'Hard wall' }, { v: 1, label: 'Soft sponge' }] },
+          options: [{ v: 0, label: 'Hard wall' }, { v: 1, label: 'Soft sponge' }, { v: 2, label: 'Notch' }] },
         { k: 'wall', label: 'Obstacle at', min: 15, max: 180, step: 5, def: 45, unit: '°', for: [3] },
         { k: 'nA', label: 'Knob A number', min: 0, max: 99, step: 1, def: 30, unit: '', for: [4] },
         { k: 'nB', label: 'Knob B number', min: 0, max: 99, step: 1, def: 70, unit: '', for: [4] },
-        { k: 'click', label: 'Click strength', min: 0, max: 100, step: 1, def: 50, unit: '%', for: [4] }],
+        { k: 'click', label: 'Click strength', min: 0, max: 100, step: 1, def: 50, unit: '%', for: [4] },
+        { k: 'geared', label: 'Dials', type: 'choice', def: 0, for: [4],
+          options: [{ v: 0, label: 'Separate' }, { v: 1, label: 'Geared together (harder)' }] }],
       actions: ['set'] },
   ];
   const MODE_BY_ID = Object.fromEntries(MODES.map(m => [m.id, m]));
@@ -845,6 +852,11 @@ const HK = (() => {
   const TUG_SLIP = 90, TUG_PAUSE_S = 1.5;          // tug of war: rope slip (deg), pause after a win (s)
   const SURG_HIST = 256, SURG_SLIP = 90;           // remote surgery: delay buffer (ms), link slip (deg)
   const SAFE2_HOLD_S = 0.6, SAFE2_OPEN_S = 5;      // two-person safe: rest on the number, stays open
+  // (2 Dec, round 2) tug of war handicap: the helped player gets a lighter gear, at most 4:1 (like the tested
+  // gearbox); surgery notch half-width; geared safe: slipping clutch between the dials
+  const TUG_HCAP_MAX = 0.75;
+  const SURG_NOTCH_DEG = 6;
+  const SAFE2_GEAR_SLIP = 10, SAFE2_GEAR_STIFF = 40;
 
   function keyTorque(x, w, p, cap, held, failed) {
     const K0 = d2r(p.key), xin = KEY_IN * K0;
@@ -925,7 +937,7 @@ const HK = (() => {
       const capA = a.capNm(), capB = b.capNm();
       const live = a.state === 'active' && b.state === 'active';
       let TA = 0, TB = 0;
-      a.st.pairLim = 0;
+      a.st.pairLim = 0; b.st.pairLim = 0;
       const t = a.time;
       if (ps.free) {
         ps.g = null; ps.err = 0;                   // unlocked: no torque at all while both are set by hand
@@ -940,15 +952,34 @@ const HK = (() => {
           a.st.pairLim = Math.abs(toRpm(b.w)) * Math.max(1, p.ratio) * 1.15;
         }
       } else if (p.kind === 2) {
-        // Tug of war: a rope (reversed 1:1 link) between two people who both turn clockwise to pull.
-        // Rope = half the difference of their turns since the round began; past the line = a win.
-        if (!live || (ps.tug === 'won' && t - ps.wonT > TUG_PAUSE_S)) {
+        // Tug of war: a rope between two people who both turn clockwise to pull. The rope is a spring on
+        // x = sA.thA + sB.thB; each knob feels its share s of the pull. Handicap (psionic001, 2 Dec): the helped
+        // player's s = 1 - handicap, a lighter gear: they push less hard for the same pull but turn further
+        // (passive, like the gearbox). Rope position = half the difference of the weighted turns since the
+        // round began; past the line = a win. Handshake: the same rope, no line, no score.
+        const h = clamp(p.hcap / 100, 0, TUG_HCAP_MAX);
+        const sA = p.hfor ? 1 : 1 - h, sB = p.hfor ? 1 - h : 1;
+        const shake = p.tmode === 1;
+        if (!live || (ps.tug === 'won' && (shake || t - ps.wonT > TUG_PAUSE_S))) {
           ps.tug = 'play'; ps.r0A = thA; ps.r0B = thB; ps.g = null;
         }
-        ps.rope = ((thA - ps.r0A) - (thB - ps.r0B)) / 2;
+        ps.rope = (sA * (thA - ps.r0A) - sB * (thB - ps.r0B)) / 2;
         if (ps.tug === 'play') {
-          [TA, TB] = this._link(thA, thB, -1, TUG_SLIP, p.stiff, live, capA, capB);
-          if (live && Math.abs(ps.rope) >= d2r(p.line)) {
+          const x = sA * thA + sB * thB, key = sA + 2 * sB;
+          if (!live || ps.g !== key) ps.off = x - (live && ps.g !== null ? (ps.err || 0) : 0);
+          ps.g = live ? key : null;
+          let e = x - ps.off;
+          const slip = d2r(TUG_SLIP);
+          if (e > slip) { ps.off += e - slip; e = slip; } else if (e < -slip) { ps.off += e + slip; e = -slip; }
+          const F = -(PAIR_KMAX * p.stiff / 100 * e + PAIR_DFRAC * C.C_STABLE * (sA * a.w + sB * b.w));
+          TA = clamp(sA * F, -capA, capA); TB = clamp(sB * F, -capB, capB);
+          ps.err = e;
+          // the helped knob turns 1/s times as fast as the other: let its speed governor allow that
+          if (h > 0) {
+            if (p.hfor) b.st.pairLim = Math.abs(toRpm(a.w)) / sB * 1.15;
+            else a.st.pairLim = Math.abs(toRpm(b.w)) / sA * 1.15;
+          }
+          if (live && !shake && Math.abs(ps.rope) >= d2r(p.line)) {
             ps.tug = 'won'; ps.wonT = t; ps.winner = ps.rope > 0 ? 'A' : 'B';
             if (ps.rope > 0) ps.winsA++; else ps.winsB++;
           }
@@ -976,13 +1007,19 @@ const HK = (() => {
         TB = -K * eB - Dl * b.w;
         TA = -K * eA - Dl * a.w;
         const W = d2r(p.wall);
-        if (thB > W) TB -= (p.obst ? 0.08 : 0.8) * C.K_STABLE * (thB - W) + 0.3 * C.C_STABLE * b.w;
+        if (p.obst === 2) {                        // notch: a small groove at 'Obstacle at' that B drops into
+          const wn = d2r(SURG_NOTCH_DEG), u = thB - W;
+          if (Math.abs(u) < wn) TB -= Math.min(0.5 * capB, 0.25 * C.K_STABLE * wn) * Math.sin(Math.PI * u / wn) + 0.3 * C.C_STABLE * b.w;
+        } else if (thB > W) TB -= (p.obst ? 0.08 : 0.8) * C.K_STABLE * (thB - W) + 0.3 * C.C_STABLE * b.w;
         TA = clamp(TA, -capA, capA); TB = clamp(TB, -capB, capB);
         ps.err = eB;
       } else if (p.kind === 4) {
         // Two-person safe: each knob is a 100-number dial with light clicks and a sharper tumbler tick on its own
         // number. A rests on its number, then B on its own while A stays put: OPEN. A moving off first: start again.
-        ps.g = null; ps.err = 0;
+        // Geared together (harder): a slipping clutch drags each dial with the other, so A must hold firm while B
+        // dials, and B must hold too, or the clutch pulls it back.
+        const geared = p.geared && ps.sp !== 'open';
+        if (!geared) { ps.g = null; ps.err = 0; }
         const sp = TAU / 100;
         const num = th => ((Math.round(th / sp) % 100) + 100) % 100;
         const nA = num(thA), nB = num(thB);
@@ -1006,6 +1043,10 @@ const HK = (() => {
           const AA = amp(capA), AB = amp(capB);
           TA = -AA * Math.sin(TAU * thA / sp) - C.settleDamp(AA * TAU / sp, a.w) * a.w;
           TB = -AB * Math.sin(TAU * thB / sp) - C.settleDamp(AB * TAU / sp, b.w) * b.w;
+        }
+        if (geared) {
+          const [gA, gB] = this._link(thA, thB, 1, SAFE2_GEAR_SLIP, SAFE2_GEAR_STIFF, live, capA, capB);
+          TA = clamp(TA + gA, -capA, capA); TB = clamp(TB + gB, -capB, capB);
         }
         TA += pulseTorque(a.st); TB += pulseTorque(b.st);
       } else {

@@ -288,5 +288,81 @@ console.log('Two-person safe');
   check(r.pr.ps.scrambles > before || r.pr.ps.sp === 'A', `A moving off its number before B: start again (${r.pr.ps.sp}, scrambles ${r.pr.ps.scrambles})`);
 }
 
+// ---- 15. (2 Dec, round 2) Tug of war handicap: the helped player feels (1 - h) of the pull
+console.log('Tug of war handicap');
+for (const [hcap, hfor] of [[0, 0], [50, 0], [50, 1], [75, 0]]) {
+  const r = rig({ kind: 2, stiff: 70, line: 170, hcap, hfor, tmode: 0 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1);
+  r.hold(r.mB); r.turn(r.mA, hfor ? 40 : 40 / (1 - hcap / 100), 1.0); r.run(0.8);
+  // the motors' pull on each knob (the hands also carry ~0.03 N.m of motor friction on top)
+  const tA = Math.abs(r.a.out), tB = Math.abs(r.b.out), s = 1 - hcap / 100;
+  const want = hfor ? 1 / s : s;                      // A / B
+  check(Math.abs(tA / tB - want) < 0.05 * want && r.log.cuts === 0,
+        `handicap ${hcap} % helps ${hfor ? 'B' : 'A'}: pull on A ${tA.toFixed(2)}, on B ${tB.toFixed(2)} N.m (A/B ${(tA / tB).toFixed(2)}, want ${want.toFixed(2)})`);
+}
+{
+  // the helped knob turns further; it must not be stopped by the motor-driven speed limit
+  const r = rig({ kind: 2, stiff: 70, line: 170, hcap: 75, hfor: 0, tmode: 0 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1); r.letGo(r.mA); r.run(0.3);
+  r.turn(r.mB, 60, 0.5); r.letGo(r.mB); r.run(1.0);
+  check(r.a.state === 'active' && r.b.state === 'active' && Math.abs(r2d(r.mA.theta)) > 120,
+        `75 %: B pulls 60 deg quickly, A follows ${r2d(r.mA.theta).toFixed(0)} deg (about 4x), both still on`);
+}
+console.log('Handshake');
+{
+  const r = rig({ kind: 2, stiff: 40, line: 30, hcap: 0, hfor: 0, tmode: 1 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1);
+  r.hold(r.mB); r.turn(r.mA, 120, 1.5); r.run(0.5);
+  check(r.pr.ps.winsA === 0 && r.pr.ps.winsB === 0 && Math.abs(r.mB.hand.torque) > 0.05,
+        `pulling far past the line: no win, B still feels it (${r.mB.hand.torque.toFixed(2)} N.m)`);
+}
+
+// ---- 16. Remote surgery notch: B drops into the groove and A feels it
+console.log('Remote surgery notch');
+for (const delay of [0, 100]) {
+  const r = rig({ kind: 3, stiff: 60, delay, obst: 2, wall: 40 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1);
+  let peak = 0;
+  r.turn(r.mA, 25, 1.0); r.run(0.5);
+  const base = Math.abs(r.mA.hand.torque);
+  r.mA.hand.held = true; const from = r.mA.hand.target;
+  r.run(2.0, x => { r.mA.hand.target = from + d2r(30) * Math.min(1, x / 2); r.mA.hand.targetW = d2r(15);
+                    peak = Math.max(peak, Math.abs(r.mA.hand.torque)); });
+  r.letGo(r.mA); r.run(2.0);
+  check(peak > base + 0.05 && r.log.maxRpmB < 0.8 * r.a.tripRpm + 1 && r.log.cuts === 0,
+        `delay ${delay} ms: A feels the notch (${base.toFixed(2)} -> peak ${peak.toFixed(2)} N.m), B max ${r.log.maxRpmB.toFixed(0)} rpm, cuts ${r.log.cuts}`);
+}
+{
+  const r = rig({ kind: 3, stiff: 60, delay: 0, obst: 2, wall: 40 });
+  r.run(0.2); r.turn(r.mA, 5, 0.1);
+  r.turn(r.mA, 37, 1.0); r.letGo(r.mA); r.run(2.0);
+  check(Math.abs(r2d(r.mB.theta) - 40) < 3, `let go near it: B settles in the notch (B at ${r2d(r.mB.theta).toFixed(1)} deg)`);
+}
+
+// ---- 17. Two-person safe, geared together
+console.log('Two-person safe, geared');
+{
+  const sp = 3.6;
+  // a person dialling by feel: aim, look, correct (the clutch pulls the dial a little off), then hold
+  const dial = (r, m, n) => { for (let k = 0; k < 4; k++) { r.turn(m, n * sp - r2d(m.theta), 0.6); r.run(0.2); } r.hold(m); };
+  const r = rig({ kind: 4, nA: 30, nB: 70, click: 50, geared: 1 }, { grip: 6 });
+  r.run(0.2); r.turn(r.mA, 2, 0.05); r.letGo(r.mA); r.run(0.3);
+  const a0 = r2d(r.mA.theta);
+  r.turn(r.mB, 60, 1.0); r.letGo(r.mB); r.run(0.5);
+  check(r2d(r.mA.theta) - a0 > 15, `B turned, A not held: the clutch drags A along (${(r2d(r.mA.theta) - a0).toFixed(0)} deg)`);
+  dial(r, r.mA, 30); r.run(1.0);
+  check(r.pr.ps.sp === 'B', `A on its number and held: on to B (A at ${(r2d(r.mA.theta) / sp).toFixed(1)})`);
+  // working together: B dials, A corrects the drag, B checks again
+  dial(r, r.mB, 70); dial(r, r.mA, 30); dial(r, r.mB, 70); r.run(1.0);
+  check(r.pr.ps.opens >= 1, `both held on their numbers: OPENED (${r.pr.ps.opens}x, now ${r.pr.ps.sp}, scr ${r.pr.ps.scrambles}, A ${(r2d(r.mA.theta) / sp).toFixed(1)}, B ${(r2d(r.mB.theta) / sp).toFixed(1)})`);
+  const r2 = rig({ kind: 4, nA: 30, nB: 70, click: 50, geared: 1 }, { grip: 6 });
+  r2.run(0.2); r2.turn(r2.mA, 2, 0.05); r2.letGo(r2.mA); r2.run(0.3);
+  dial(r2, r2.mA, 30); r2.run(1.0); r2.letGo(r2.mA); r2.run(0.5);
+  const was = r2.pr.ps.sp, sc = r2.pr.ps.scrambles;
+  r2.turn(r2.mB, 120, 1.5); r2.run(0.5);
+  check(was === 'B' && r2.pr.ps.sp === 'A' && r2.pr.ps.scrambles > sc,
+        `A let go while B dials: A is dragged off its number, start again (was ${was}, now ${r2.pr.ps.sp}, A at ${(r2d(r2.mA.theta) / sp).toFixed(1)})`);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

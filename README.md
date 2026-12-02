@@ -51,11 +51,16 @@ With **exactly two** drives on the cable, the **Two knob demo** links them:
 - **Linked shaft:** turn either knob and the other follows. Set a ratio (a gearbox: one knob turns easily, the
   other pushes harder) or reverse it (meshed gears). A slip clutch limits the twist.
 - **Two-key launch:** both keys must be turned into their end stops within half a second of each other.
-- **Tug of war:** two people, one knob each, both turn clockwise to pull a rope. Drag it past the line to win.
-- **Remote surgery:** knob A is your hand, knob B the robot. B follows A and can touch a wall or a soft sponge
-  that A can't; you feel it through A. Add up to 200 ms delay to feel why remote surgery is hard.
+- **Tug of war / handshake:** two people, one knob each, both turn clockwise to pull a rope. **Contest:** drag it
+  past the line to win. **Handshake:** no line, just feel each other push. **Handicap** (0-75 %) gives the
+  weaker player a lighter gear: at 50 % they feel half the pull, so half the strength holds a draw, but their
+  knob turns twice as far.
+- **Remote surgery:** knob A is your hand, knob B the robot. B follows A and can touch a wall, a soft sponge or
+  a notch that A can't; you feel it through A. Add up to 200 ms delay to feel why remote surgery is hard.
 - **Two-person safe:** each knob is a 100-number dial with its own secret number, felt as a sharper click.
-  A dials and rests on its number first, then B dials its number while A holds still: OPEN.
+  A dials and rests on its number first, then B dials its number while A holds still: OPEN. **Geared
+  together** (harder): a slipping clutch drags each dial with the other, so both people must hold firm and
+  correct each other's drag.
 
 **Setting the start position:** press **UNLOCK BOTH TO SET ZERO**. Both knobs go limp (no torque at all); turn
 each one to where you want it, then press **LOCK BOTH HERE**.
