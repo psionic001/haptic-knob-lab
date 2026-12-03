@@ -45,7 +45,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   background: var(--card); font-size: 12px; cursor: default; white-space: nowrap;
 }
 .motor-badge:hover, .motor-badge:focus { border-color: var(--teal); outline: none; }
-.so-logo { height: 16px; width: auto; display: block; }
+.so-logo { height: 16px; width: auto; display: block; background: #fff; padding: 2px 5px; border-radius: 4px; box-sizing: content-box; }   /* 3 Dec: white tag so a dark logo still reads */
 .so-logo + .so-word { display: none; }          /* the word mark only shows if the logo file is missing */
 .so-word { font-weight: 700; letter-spacing: .6px; font-size: 10.5px; color: var(--teal); }
 .motor-name { color: var(--text); font-weight: 600; }

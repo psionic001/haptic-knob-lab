@@ -1435,18 +1435,20 @@ function setFold(btn, open) {
   // folded by default, remembered; while folded, the dot on the toggle takes the colour of the most urgent badge
   const STATUS_OPEN = 'hkl-status-open';
   function setStatusOpen(open) {
+    if (!$('statusToggle')) { $('status').hidden = false; return; }     // an old cached page without the toggle: just show them
     $('status').hidden = !open;
     $('statusToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
     $('statusToggle').querySelector('.chev').textContent = open ? '▾' : '▸';
     localStorage.setItem(STATUS_OPEN, open ? '1' : '');
   }
   setStatusOpen(!!localStorage.getItem(STATUS_OPEN));
-  $('statusToggle').onclick = () => setStatusOpen($('status').hidden);
+  if ($('statusToggle')) $('statusToggle').onclick = () => setStatusOpen($('status').hidden);
   function statusDot() {
     const lit = Object.values(slots).filter(el => !el.classList.contains('off'));
     const worst = ['red', 'amber', 'violet', 'green'].find(c => lit.some(el => el.classList.contains(c) && !el.classList.contains('slot-cap')))
       || (lit.some(el => el.classList.contains('slot-cap') && el.classList.contains('red')) ? 'red' : '');
-    const d = $('statusToggle'), want = 'status-toggle' + (worst ? ' dot-' + worst : '');
+    const d = $('statusToggle'); if (!d) return;
+    const want = 'status-toggle' + (worst ? ' dot-' + worst : '');
     if (d.className !== want) d.className = want;
     const tip = lit.map(el => el.textContent.trim()).join('  ·  ');
     if (d.title !== tip) d.title = tip;
@@ -1476,6 +1478,7 @@ function setFold(btn, open) {
     // 3 Dec: ENABLE shows it coming online: dark blue, wiped left to right with bright blue
     const pr = bridge.startProgress ? bridge.startProgress() : null, eb = $('enableBtn');
     eb.classList.toggle('live', act || st === 'waiting');
+    { const t = act || st === 'waiting' ? 'ONLINE' : 'ENABLE'; if (eb.textContent !== t) eb.textContent = t; }   // 3 Dec (psionic001): ONLINE once the motor is live
     if (pr == null) {
       if (eb.classList.contains('starting')) { eb.classList.remove('starting'); enProg = 0; }
     } else {

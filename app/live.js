@@ -204,11 +204,14 @@
   let tfHz = 0;
   // 3 Dec (psionic001: "I can't seem to find the 112Hz ... 200Hz options"): lost from the screen in the 2 Dec ENABLE/STOP
   // panel by mistake; back above the adapter list, and for both drives in the Two knob demo
-  const tfBox = () => `<label class="check lk-tf">Torque filter C01.03 for this session:
+  // 3 Dec (psionic001: "When I stop then start I lose the 112 Hz menu"): STOP keeps the drive connected, and the menu
+  // was only drawn while disconnected. Now it stays on screen; a change while connected is used at the next connect
+  // (the drive setting is never rewritten mid-session).
+  const tfBox = (live) => `<label class="check lk-tf">Torque filter C01.03${live ? ' for the next connect' : ' for this session'}:
       <select class="lkTf">${[[0, 'leave as it is (112 Hz on the bench drive)'], [200, '200 Hz (factory default)'], [400, '400 Hz']]
         .map(([v, t]) => `<option value="${v}" ${v === tfHz ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <span class="lk-tf-note">Choose before ENABLE. Written to the drive(s) as it connects (your setting is recorded first) and
-      put back on Disconnect. Press Disconnect before you power off, so the drive goes back to your own setting.</span></label>`;
+      <span class="lk-tf-note">${live ? 'Now on the drive: see "Torque filter C01.03" above. To change it, choose here, press Disconnect, then ENABLE.' : `Choose before ENABLE. Written to the drive(s) as it connects (your setting is recorded first) and
+      put back on Disconnect. Press Disconnect before you power off, so the drive goes back to your own setting.`}</span></label>`;
   const listenMsg = () => ({ cmd: 'listen', leaveRunaway: leaveRun(), speedLoop: { on: spdOn(), hz: spdHz() }, torqueFilterHz: tfHz || null });
   const autoMsg = (t) => { const e = $('lkAuto'); if (!e) return; e.textContent = t || ''; e.hidden = !t; };
   function autoStart(enable) { auto = { t0: Date.now(), sent: {}, seen: false, lookAt: 0, enable: !!enable }; autoMsg('Connecting…'); focusLink(); }
@@ -350,6 +353,7 @@
       h = `${dcHTML('lk')}
            <div class="kvs">${row('Drive', 'lkName')}${row('State', 'lkDs')}${row('Fault', 'lkFault')}
              ${row('Torque', 'lkTq')}${row('Lost frames / stalls', 'lkLost')}${row('Torque filter C01.03', 'lkTfNow')}</div>
+           ${tfBox(true)}
            ${two ? knobBBlock() : ''}
            <div class="lk-row" id="lkPendRow" hidden>${btn('lkRestore', 'Put back drive settings', 'btn-feel')}</div>
            ${two ? `<p class="hint-s lk-bench">${bench}</p>` : ''}
@@ -367,7 +371,10 @@
     if (ad) ad.onchange = () => { if (ad.value) localStorage.setItem('hkl-adapter', ad.value); };
     on('lkFake', () => { autoStart(); auto.fake = true; post({ cmd: 'connect', fake: true }); });
     on('lkWizard', () => wzOpen(false));
-    document.querySelectorAll('.lkTf').forEach(b => b.onchange = () => { tfHz = +b.value || 0; });
+    document.querySelectorAll('.lkTf').forEach(b => b.onchange = () => {
+      tfHz = +b.value || 0;
+      if (connected()) H.flash('Torque filter: used at the next connect. Press Disconnect, then ENABLE.');
+    });
     on('lkDisc', () => { auto = null; autoMsg(''); post({ cmd: 'disconnect' }); });
     dcWire('lk');
     on('lkRestore', () => post({ cmd: 'restoreSettings' }));
