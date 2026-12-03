@@ -4,6 +4,12 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
 [DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
 
 ## v0.4.0 (2 Dec; simulator and fake drives)
+- **ENABLE no longer unwinds a knob wound while switched off** (3 Dec, bench: Spring wound before ENABLE "unwinds
+  violently"). ENABLE now lands on the mode exactly like a mode change: whole turns dropped, then a 30 rpm return
+  into the mode's rest zone. Simulator: Spring wound 3.4 turns turns back 164 degrees at most 25 rpm (was 1243).
+- **ENABLE shows it coming online** (3 Dec): while it connects and checks, the button turns dark blue and a bright
+  blue fill wipes left to right (connect, direction check, link check, switch on), then it goes back to normal.
+  A second press while it is starting does nothing.
 - **Full-power unlock works in every mode** (3 Dec: "Full power unlock should be universal"). Spring, Set
   Position, Drag, Non-Newtonian, Notches, Radio Tuner and Gear Backlash were held at 50 % because they buzzed above
   it in the simulator; they now go to 100 % too, and the warning says so.

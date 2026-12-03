@@ -1159,6 +1159,29 @@ const HK = (() => {
       if (this.state === 'active' || this.state === 'waiting') return;
       this.state = 'waiting'; this.stopReason = '';
       this._rearm();
+      // 3 Dec (psionic001: "If I wind up spring before enable, then click enable it unwinds violently"): ENABLE
+      // lands on the mode the same way a mode change does
+      this._land();
+    }
+    // Drop whole turns and, for a mode with a rest zone, take the knob there gently (see setMode)
+    _land() {
+      this.st.homeSlow = false;
+      if (this.mode !== 'pair' && this.mode !== 'safe' && typeof this.theta === 'number' && typeof this.zero === 'number') {
+        const r = this.theta - this.zero, band = homeBand(this.mode, this.params[this.mode]);
+        let k = Math.round(r / TAU);
+        if (band) {
+          let bd = null, bx = 0, bj = k;
+          for (let j = k - 8; j <= k + 8; j++) {
+            const x = r - TAU * j, d = x < band[0] ? band[0] - x : x > band[1] ? x - band[1] : 0;
+            if (bd === null || d < bd - 1e-9 || (Math.abs(d - bd) <= 1e-9 && Math.abs(x) < Math.abs(bx))) {
+              bd = d; bx = x; bj = j;
+            }
+          }
+          k = bj;
+          this.st.homeLo = band[0]; this.st.homeHi = band[1]; this.st.homeSlow = true;
+        }
+        this.zero = this.theta - (r - TAU * k);
+      }
     }
     stop(reason) {
       this.state = reason ? 'stopped' : 'disabled';
@@ -1184,23 +1207,7 @@ const HK = (() => {
       // (Spring/PID: zero; End Stops/Bungee: between the ends/slack; Menu List: the list, which can be several
       // turns long) the turn that puts the knob in it or nearest it. If the knob is still outside that zone, the
       // first return is a gentle drive at HOME_RPM (st.homeSlow), never a multi-turn unwind.
-      this.st.homeSlow = false;
-      if (id !== 'pair' && id !== 'safe' && typeof this.theta === 'number' && typeof this.zero === 'number') {
-        const r = this.theta - this.zero, band = homeBand(id, this.params[id]);
-        let k = Math.round(r / TAU);
-        if (band) {
-          let bd = null, bx = 0, bj = k;
-          for (let j = k - 8; j <= k + 8; j++) {
-            const x = r - TAU * j, d = x < band[0] ? band[0] - x : x > band[1] ? x - band[1] : 0;
-            if (bd === null || d < bd - 1e-9 || (Math.abs(d - bd) <= 1e-9 && Math.abs(x) < Math.abs(bx))) {
-              bd = d; bx = x; bj = j;
-            }
-          }
-          k = bj;
-          this.st.homeLo = band[0]; this.st.homeHi = band[1]; this.st.homeSlow = true;
-        }
-        this.zero = this.theta - (r - TAU * k);
-      }
+      this._land();
       if (id === 'safe') this.lockSafe();             // v0.3.5: a fresh, locked dial under one turn
     }
     setSpeedLoop(Kv, Ti) { this.spd = Kv ? { Kv, Ti: Ti || C.SPEED_TI } : null; }

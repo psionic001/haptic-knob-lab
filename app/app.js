@@ -323,6 +323,7 @@ function setFold(btn, open) {
   $('hardCap').textContent = hardCapText();
 
   // Enable / stop
+  let enProg = 0;                                   // 3 Dec: ENABLE progress wipe, eased (0-1)
   function doStop() { ctl.stop(); bridge.send({ cmd: 'stop' }); }
   $('enableBtn').onclick = () => {
     if (bridge.oneButton && bridge.oneButton()) return;      // v0.3.2: live, wizard done: one button does it all
@@ -1440,6 +1441,15 @@ function setFold(btn, open) {
     const singing = latch('sing', ctl.sing.on && ctl.singAmp > 0 && act);
     setSlot('sing', 'violet', ctl.singHz > 0 && singing ? `Singing ${Math.round(ctl.singHz)} Hz` : 'Sing', singing);
     $('enableBtn').disabled = act || st === 'waiting' || (bridge.enableBlocked ? bridge.enableBlocked() : false);
+    // 3 Dec: ENABLE shows it coming online: dark blue, wiped left to right with bright blue
+    const pr = bridge.startProgress ? bridge.startProgress() : null, eb = $('enableBtn');
+    if (pr == null) {
+      if (eb.classList.contains('starting')) { eb.classList.remove('starting'); enProg = 0; }
+    } else {
+      enProg += (pr - enProg) * 0.1;
+      eb.classList.add('starting');
+      eb.style.setProperty('--prog', (100 * enProg).toFixed(1) + '%');
+    }
     $('limitNote').classList.toggle('lit', latch('limit', false));
     const bh = bridge.hint ? bridge.hint() : null;
     $('dialHint').textContent = alertAge < 20 ? 'ALERT: ' + alertText + (bh ? '  ·  ' + bh : '') : bh ? bh : notice && st === 'waiting' ? notice

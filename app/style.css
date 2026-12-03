@@ -371,3 +371,9 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .fp-btns { display: flex; justify-content: flex-end; gap: 10px; }
 .fp-yes { background: #dc2626; color: #fff; border: none; }
 .fp-yes:disabled { opacity: .4; cursor: not-allowed; }
+
+/* 3 Dec: ENABLE coming online: dark blue, a bright blue wipe left to right */
+.btn-enable.starting, .btn-enable.starting:disabled {
+  background: linear-gradient(90deg, #38bdf8 0, #38bdf8 var(--prog, 0%), #1e3a8a var(--prog, 0%), #1e3a8a 100%);
+  box-shadow: 0 4px 18px rgba(56,189,248,.35); filter: none; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6);
+}

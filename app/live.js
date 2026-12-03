@@ -267,7 +267,7 @@
       autoMsg(`Connecting: checking the link (${(L.healthyS || 0).toFixed(1)} s clean)…`);
       if (!(st.gates || []).length && !auto.sent.feel) { auto.sent.feel = 1; post({ cmd: 'feel', checklist: true }); }
     } else if (stage === 'feel' && st.stage === 'feel') {
-      if (auto.enable) { autoStop(''); post({ cmd: 'enable' }); H.flash('Enabled: turn the knob.'); }
+      if (auto.enable) { autoStop(''); post({ cmd: 'enable' }); autoDoneAt = Date.now(); H.flash('Enabled: turn the knob.'); }
       else { autoStop(''); H.flash('Ready. Press ENABLE, then turn the knob.'); }
     }
   }
@@ -277,11 +277,27 @@
   // saved adapter, stage 2, stage 3, put settings back, reset a drive fault, reconnect if the drive refused to
   // switch on, then enable. No torque still flows until the knob is turned.
   const oneButtonOn = () => !!localStorage.getItem(WZ_DONE) || (st && st.source === 'fake');
+  // 3 Dec (psionic001: "the button change colour showing it coming online ... dark blue ... wipe a loading line to
+  // light bright blue ... left to right"): how far ENABLE has got, 0-1, or null when it is not starting
+  let autoDoneAt = 0;
+  bridge.startProgress = () => {
+    if (auto && auto.enable) {
+      if (!connected()) return 0.08;
+      const L = st.link || {};
+      if (st.stage === 'look') return st.dirCheck && !st.dirCheck.ok ? 0.2 : 0.3;     // waits here for the direction check
+      if (st.stage === 'listen') return 0.35 + 0.5 * Math.min(1, (L.healthyS || 0) / 3);
+      if (st.stage === 'feel' || st.stage === 'feel-wait') return 0.92;
+      return 0.15;
+    }
+    if (autoDoneAt && Date.now() - autoDoneAt < 700) return 1;
+    return null;
+  };
   bridge.oneButton = () => {
     if (serverOk && !connected() && !localStorage.getItem(WZ_DONE)) {
       focusLink(); H.flash('First time on this PC: press "Start set-up wizard" in the Drive link panel'); return true;
     }
     if (!serverOk || !oneButtonOn()) return false;
+    if (auto && auto.enable) return true;             // 3 Dec: already coming online (the button shows it)
     if (!connected()) {
       const a = localStorage.getItem('hkl-adapter');
       if (!a) { focusLink(); H.flash('Choose the network adapter the drive is plugged into (Drive link panel)'); return true; }

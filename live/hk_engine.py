@@ -860,6 +860,26 @@ class Controller:
         self.state = 'waiting'
         self.stopReason = ''
         self._rearm()
+        self._land()                          # 3 Dec: ENABLE lands like a mode change (see engine.js)
+
+    def _land(self):
+        """Drop whole turns; a mode with a rest zone goes into it gently (see engine.js _land)"""
+        self.st.homeSlow = False
+        if self.mode not in ('pair', 'safe') and self.theta is not None and self.zero is not None:
+            r = self.theta - self.zero
+            band = home_band(self.mode, self.params[self.mode])
+            k = _js_round(r / TAU)
+            if band is not None:
+                bd, bx, bj = None, 0.0, k
+                for j in range(int(k) - 8, int(k) + 9):
+                    x = r - TAU * j
+                    d = band[0] - x if x < band[0] else (x - band[1] if x > band[1] else 0.0)
+                    if bd is None or d < bd - 1e-9 or (abs(d - bd) <= 1e-9 and abs(x) < abs(bx)):
+                        bd, bx, bj = d, x, j
+                k = bj
+                self.st.homeLo, self.st.homeHi = band
+                self.st.homeSlow = True
+            self.zero = self.theta - (r - TAU * k)
 
     def stop(self, reason=''):
         self.state = 'stopped' if reason else 'disabled'
@@ -881,22 +901,7 @@ class Controller:
             self.noticeUntil = self.time + 6
         self._rearm()
         # 3 Dec: landing on ANY mode drops whole turns; modes with a rest zone go into it slowly (see engine.js)
-        self.st.homeSlow = False
-        if mid not in ('pair', 'safe') and self.theta is not None and self.zero is not None:
-            r = self.theta - self.zero
-            band = home_band(mid, self.params[mid])
-            k = _js_round(r / TAU)
-            if band is not None:
-                bd, bx, bj = None, 0.0, k
-                for j in range(int(k) - 8, int(k) + 9):
-                    x = r - TAU * j
-                    d = band[0] - x if x < band[0] else (x - band[1] if x > band[1] else 0.0)
-                    if bd is None or d < bd - 1e-9 or (abs(d - bd) <= 1e-9 and abs(x) < abs(bx)):
-                        bd, bx, bj = d, x, j
-                k = bj
-                self.st.homeLo, self.st.homeHi = band
-                self.st.homeSlow = True
-            self.zero = self.theta - (r - TAU * k)
+        self._land()
         if mid == 'safe':
             self.lock_safe()                  # v0.3.5: a fresh, locked dial under one turn
 

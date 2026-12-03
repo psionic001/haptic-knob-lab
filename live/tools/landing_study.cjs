@@ -48,4 +48,21 @@ for (const chain of [['backlash', 'bungee'], ['backlash', 'menu'], ['radio', 'sp
   check(o.maxMove < 185 && o.maxW < 38,
     `flywheel 6 turns -> ${chain.join(' -> ')}: moves ${o.maxMove.toFixed(0)} deg, return up to ${o.maxW.toFixed(0)} rpm, rests at ${o.rest.toFixed(0)} deg`);
 }
+// 3 Dec (psionic001: "If I wind up spring before enable, then click enable it unwinds violently"): wind with the
+// drive OFF, then ENABLE
+for (const [id, wind] of [['spring', 3 * 360 + 150], ['spring', -(5 * 360 + 40)], ['pid', 4 * 360 + 90],
+                          ['bungee', 3 * 360 + 120], ['endstop', -(2 * 360 + 130)], ['menu', 6 * 360 + 20]]) {
+  const r = rig(); r.c.setMode(id); r.c.setZero();
+  r.run(0.2); r.turn(wind, 4); r.m.hand.held = false; r.run(0.5);        // disabled: the hand winds it freely
+  r.c.enable(); r.run(0.3); r.turn(3, 0.15); r.m.hand.held = false;
+  const a0 = r.m.theta; let maxW = 0, maxMove = 0, n = 0, wa = r.m.theta, slow = true;
+  r.run(8, () => { slow = slow && r.c.st.homeSlow;
+                   if (++n % Math.round(0.05 / C.DT) === 0) {
+                     if (slow) maxW = Math.max(maxW, Math.abs(r2d(r.m.theta - wa)) / 360 / 0.05 * 60);
+                     wa = r.m.theta; slow = true;
+                   }
+                   maxMove = Math.max(maxMove, Math.abs(r2d(r.m.theta - a0))); });
+  check(maxMove < 185 && maxW < 38, `${id} wound ${wind} deg with the drive off, then ENABLE: moves ${maxMove.toFixed(0)} deg, ` +
+        `return up to ${maxW.toFixed(0)} rpm, rests at ${r2d(r.c.theta - r.c.zero).toFixed(0)} deg`);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS'); process.exit(fails ? 1 : 0);
