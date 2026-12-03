@@ -166,18 +166,33 @@ def load_ledger(path=None):
         return {}
 
 
+def _retry_file_op(fn, tries=60, wait=0.05):
+    """3 Dec 2026: Dropbox (or antivirus) briefly holds a just-written file open while it syncs it, so
+    Windows refuses a replace/delete with WinError 5 or 32. That stopped a two-drive start on 3 Dec
+    ("Could not start the 1 kHz link: Access is denied ... drive_changes.json"). Retry for up to ~3 s."""
+    for n in range(tries):
+        try:
+            return fn()
+        except FileNotFoundError:
+            raise
+        except PermissionError:
+            if n == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def save_ledger(d, path=None):
     path = path or LEDGER_FILE
     if not d:
         try:
-            os.remove(path)
+            _retry_file_op(lambda: os.remove(path))
         except FileNotFoundError:
             pass
         return
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(d, f, indent=1)
-    os.replace(tmp, path)
+    _retry_file_op(lambda: os.replace(tmp, path))
 
 
 def ledger_key(index, sub, k=0):
@@ -468,7 +483,10 @@ class EcatBus:
                 else:
                     self.restore_failed = True
                     self.restored.append('%s NOT RESTORED' % name)
-            save_ledger(led, self.ledger_path)
+            try:
+                save_ledger(led, self.ledger_path)
+            except OSError as e:          # 3 Dec: never let a locked file stop the shutdown below
+                self.restored.append('(could not update drive_changes.json: %s; the next Connect checks it again)' % e)
             self.saved = {}
             self.m.state = pysoem.INIT_STATE
             self.m.write_state()

@@ -37,7 +37,9 @@
       </div>
     </div>
   </div>
-  <div class="status" id="status"></div>
+  <!-- 3 Dec: status badges fold away behind a small "Status" toggle (psionic001); the dot shows the worst one -->
+  <button class="status-toggle" id="statusToggle" type="button" aria-expanded="false" aria-controls="status"><i class="st-dot"></i>Status <span class="chev">▸</span></button>
+  <div class="status" id="status" hidden></div>
   <div class="actions">
     <button id="enableBtn" class="btn btn-enable">ENABLE</button>
     <button id="stopBtn" class="btn btn-stop">STOP<small>Space</small></button>

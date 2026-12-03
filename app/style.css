@@ -232,6 +232,16 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .slot-sing { min-width: 140px; justify-content: center; }
 /* 3 Dec: wrap to a second row instead of clipping pills off both ends on narrower windows */
 .status { flex-wrap: wrap; overflow: visible; min-width: 0; row-gap: 6px; }
+/* 3 Dec: "Status ▸" toggle for the badges */
+.status-toggle { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: var(--dim);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 6px 8px; border-radius: 8px; white-space: nowrap; }
+.status-toggle:hover, .status-toggle:focus-visible { color: var(--text); background: var(--card2); outline: none; }
+.status-toggle .chev { font-size: 11px; }
+.status-toggle .st-dot { width: 8px; height: 8px; border-radius: 50%; background: #3a4766; }
+.status-toggle.dot-red .st-dot { background: var(--red); box-shadow: 0 0 8px var(--red); }
+.status-toggle.dot-amber .st-dot { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+.status-toggle.dot-violet .st-dot { background: var(--violet); box-shadow: 0 0 8px var(--violet); }
+.status-toggle.dot-green .st-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
 @media (max-width: 2100px) {
   .top { flex-wrap: wrap; row-gap: 10px; }
   .actions { margin-left: auto; }

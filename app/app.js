@@ -1431,6 +1431,26 @@ function setFold(btn, open) {
   }
   // v0.3.1 (psionic001: the orange alerts vanish before you can read them): every alert stays in the top bar for 20 s
   let alertText = '', alertAt = -1e9, alertKey = '';
+  // 3 Dec (psionic001: "allow show and hide of the status pills ... a little status link word with right arrow"):
+  // folded by default, remembered; while folded, the dot on the toggle takes the colour of the most urgent badge
+  const STATUS_OPEN = 'hkl-status-open';
+  function setStatusOpen(open) {
+    $('status').hidden = !open;
+    $('statusToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    $('statusToggle').querySelector('.chev').textContent = open ? '▾' : '▸';
+    localStorage.setItem(STATUS_OPEN, open ? '1' : '');
+  }
+  setStatusOpen(!!localStorage.getItem(STATUS_OPEN));
+  $('statusToggle').onclick = () => setStatusOpen($('status').hidden);
+  function statusDot() {
+    const lit = Object.values(slots).filter(el => !el.classList.contains('off'));
+    const worst = ['red', 'amber', 'violet', 'green'].find(c => lit.some(el => el.classList.contains(c) && !el.classList.contains('slot-cap')))
+      || (lit.some(el => el.classList.contains('slot-cap') && el.classList.contains('red')) ? 'red' : '');
+    const d = $('statusToggle'), want = 'status-toggle' + (worst ? ' dot-' + worst : '');
+    if (d.className !== want) d.className = want;
+    const tip = lit.map(el => el.textContent.trim()).join('  ·  ');
+    if (d.title !== tip) d.title = tip;
+  }
   function drawStatus() {
     const st = ctl.state, act = st === 'active';
     const notice = ctl.time < ctl.noticeUntil ? ctl.notice : '';
@@ -1451,6 +1471,7 @@ function setFold(btn, open) {
     setSlot('gov', 'amber', 'Speed-limited', latch('gov', ctl.governed && act));
     const singing = latch('sing', ctl.sing.on && ctl.singAmp > 0 && act);
     setSlot('sing', 'violet', ctl.singHz > 0 && singing ? `Singing ${Math.round(ctl.singHz)} Hz` : 'Sing', singing);
+    statusDot();
     $('enableBtn').disabled = act || st === 'waiting' || (bridge.enableBlocked ? bridge.enableBlocked() : false);
     // 3 Dec: ENABLE shows it coming online: dark blue, wiped left to right with bright blue
     const pr = bridge.startProgress ? bridge.startProgress() : null, eb = $('enableBtn');
