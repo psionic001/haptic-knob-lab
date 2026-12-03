@@ -230,7 +230,13 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .slot-drive { min-width: 290px; justify-content: center; }
 .slot-cap, .slot-loss, .slot-sing { font-variant-numeric: tabular-nums; }
 .slot-sing { min-width: 140px; justify-content: center; }
-.status { flex-wrap: nowrap; overflow: hidden; }
+/* 3 Dec: wrap to a second row instead of clipping pills off both ends on narrower windows */
+.status { flex-wrap: wrap; overflow: visible; min-width: 0; row-gap: 6px; }
+@media (max-width: 2100px) {
+  .top { flex-wrap: wrap; row-gap: 10px; }
+  .actions { margin-left: auto; }
+  .status { order: 3; flex-basis: 100%; }
+}
 .pill b { font-weight: 600; }
 
 /* ---------- Drive link (live.js) ---------- */

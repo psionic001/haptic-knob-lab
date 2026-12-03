@@ -40,6 +40,17 @@ function setFold(btn, open) {
     magnet: '<path d="M5 4v8a7 7 0 0 0 14 0V4"/><path d="M5 8h4M15 8h4M9 4v8a3 3 0 0 0 6 0V4"/>',
     texture: '<circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="7" r="1.6"/><circle cx="18" cy="5" r="1"/><circle cx="7" cy="12" r="1.6"/><circle cx="13" cy="13" r="1"/><circle cx="18" cy="11" r="1.6"/><circle cx="5" cy="18" r="1"/><circle cx="11" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.2"/>',
     flywheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
+    // 3 Dec: icons for the six modes that had none
+    drone: '<rect x="10" y="10" width="4" height="4" rx="1"/><path d="M10 10L7 7M14 10l3-3M10 14l-3 3M14 14l3 3"/><circle cx="5.5" cy="5.5" r="2.5"/><circle cx="18.5" cy="5.5" r="2.5"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
+    menu: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3 9.5l4 2.5-4 2.5z"/>',
+    radio: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l10-5"/><circle cx="15.5" cy="14" r="3"/><path d="M6.5 12h3.5M6.5 14.5h3.5M6.5 17h3.5"/>',
+    bungee: '<path d="M3 4v16M21 4v16"/><path d="M3 9c3 9 15 9 18 0"/>',
+    backlash: '<path d="M15.1 14.5 L16.5 15.2 L16.2 16.7 L14.6 16.7 L14.0 17.8 L14.8 19.1 L13.6 20.2 L12.4 19.3 L11.2 19.8 L11.0 21.3 L9.5 21.5 L9.0 20.1 L7.8 19.8 L6.7 20.9 L5.4 20.2 L5.8 18.7 L5.0 17.8 L3.5 18.1 L2.8 16.7 L4.0 15.7 L3.9 14.5 L2.5 13.8 L2.8 12.3 L4.4 12.3 L5.0 11.2 L4.2 9.9 L5.4 8.8 L6.6 9.7 L7.8 9.2 L8.0 7.7 L9.5 7.5 L10.0 8.9 L11.2 9.2 L12.3 8.1 L13.6 8.8 L13.2 10.3 L14.0 11.2 L15.5 10.9 L16.2 12.3 L15.0 13.3z"/><circle cx="9.5" cy="14.5" r="1.6"/><path d="M19.7 7.9 L19.0 9.0 L17.7 8.5 L17.9 7.2 L17.2 6.4 L15.9 6.5 L15.4 5.1 L16.6 4.5 L16.8 3.5 L15.9 2.5 L16.7 1.3 L17.9 1.8 L18.8 1.3 L19.0 0.0 L20.4 -0.1 L20.7 1.2"/>',
+    safe: '<rect x="3" y="3" width="18" height="16" rx="2"/><circle cx="12" cy="11" r="4"/><path d="M12 7v1.5M12 11l2.2-1.5"/><path d="M6 19v2M18 19v2"/>',
+    pair1: '<circle cx="6" cy="6" r="2.5"/><path d="M6 8.5V20M6 15h2.5M6 18h2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M18 8.5V20M18 15h-2.5M18 18h-2.5"/>',
+    pair2: '<path d="M6 12h12"/><path d="M2 12l4-3v6zM22 12l-4-3v6z"/><path d="M12 8.5v7"/>',
+    pair3: '<path d="M3 20h8M7 20v-5l5-6 5 3"/><circle cx="7" cy="15" r="1.3"/><circle cx="12" cy="9" r="1.3"/><path d="M17 12l3.5 2M17 12l1.5-3.5"/>',
+    pair4: '<rect x="2.5" y="4" width="19" height="15" rx="2"/><circle cx="8" cy="11.5" r="3"/><circle cx="16" cy="11.5" r="3"/><path d="M8 8.5v1.5M16 8.5v1.5M6 19v2M18 19v2"/>',
     pair: '<circle cx="6.5" cy="12" r="4.5"/><circle cx="17.5" cy="12" r="4.5"/><path d="M6.5 12V8.5M17.5 12V8.5M11 12h2"/>',
   };
   const LIMITABLE = new Set(['notch', 'switch', 'endstop', 'magnet', 'ratchet', 'texture', 'spring', 'menu', 'radio', 'bungee', 'safe']);
@@ -144,12 +155,12 @@ function setFold(btn, open) {
       g.head.querySelector('.chev').textContent = g.open ? '▾' : '▸';
     }
   }
-  const modeButton = (host, id, name, sub, n, onclick, kind) => {
+  const modeButton = (host, id, name, sub, n, onclick, kind, icon) => {
     const b = document.createElement('button');
     b.className = 'mode-btn';
     b.dataset.id = id;
     if (kind !== undefined) b.dataset.kind = kind;
-    b.innerHTML = `<span class="ic">${svg(id)}</span><span><b>${name}</b><span class="s">${sub}</span></span><span class="num">${n}</span>`;
+    b.innerHTML = `<span class="ic">${svg(icon || id)}</span><span><b>${name}</b><span class="s">${sub}</span></span><span class="num">${n}</span>`;
     b.onclick = onclick;
     host.appendChild(b);
   };
@@ -158,7 +169,7 @@ function setFold(btn, open) {
   PAIR_ITEMS.forEach((it, i) => modeButton(twoBody, 'pair', it.name, it.sub, i + 1, () => {
     ctl.params.pair.kind = it.kind;
     if (ctl.mode === 'pair') { renderModePanel(); save(); } else selectMode('pair');
-  }, it.kind));
+  }, it.kind, it.kind ? 'pair' + it.kind : 'pair'));
 
   function selectMode(id) {
     // v0.4.0: a live session is either one drive or the Two knob demo's two drives
@@ -183,7 +194,7 @@ function setFold(btn, open) {
     modeList.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.id === m.id
       && (b.dataset.kind === undefined || +b.dataset.kind === kindNow)));
     if (!groups.one.open && !groups.two.open) openGroup(m.id === 'pair' ? 'two' : 'one');
-    $('modeIcon').innerHTML = svg(m.id);
+    $('modeIcon').innerHTML = svg(m.id === 'pair' && ctl.params.pair.kind ? 'pair' + ctl.params.pair.kind : m.id);
     $('modeName').textContent = m.id === 'pair' ? 'Two knob demo · ' + pairItemName(kindNow) : m.name;
     $('modeDesc').textContent = m.desc;
     const host = $('modeParams'); host.innerHTML = '';
