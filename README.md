@@ -1,6 +1,6 @@
-# Haptic Knob Lab
+# Haptic Knob Lab for STEPPERONLINE A6 EtherCAT servos
 
-Turn one EtherCAT servo into a programmable force-feedback knob. Turn it by hand and feel notches, end stops,
+Turn EtherCAT servos into programmable force-feedback knobs. Turn one by hand and feel notches, end stops,
 springs, honey-thick drag, a coasting flywheel, a safe you can crack by feel, and more. 19 effects, all in a browser page,
 plus a **Two knob demo** for two servos.
 
