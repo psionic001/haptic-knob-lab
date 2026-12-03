@@ -358,3 +358,16 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .dircheck .dc-row.cur em { color: var(--amber, #f5b942); }
 .dir-banner .lk-row { margin-top: 10px; }
 .dircheck.dc-compact { padding-top: 6px; padding-bottom: 6px; }
+
+/* 3 Dec: full-power warning, centred on the page (not window.confirm, which froze the page) */
+.fp-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; }
+.fp-box { max-width: 560px; width: calc(100% - 40px); background: #1a1414; border: 2px solid #ef4444; border-radius: 10px;
+  padding: 18px 22px; color: #f3e8e8; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+.fp-box h2 { margin: 0 0 10px; color: #f87171; font-size: 20px; }
+.fp-box ul { margin: 8px 0; padding-left: 20px; }
+.fp-box li { margin: 4px 0; }
+.fp-small { color: #c9b5b5; font-size: 12px; }
+.fp-accept { display: block; margin: 12px 0; font-weight: 600; cursor: pointer; }
+.fp-btns { display: flex; justify-content: flex-end; gap: 10px; }
+.fp-yes { background: #dc2626; color: #fff; border: none; }
+.fp-yes:disabled { opacity: .4; cursor: not-allowed; }

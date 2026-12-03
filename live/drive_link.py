@@ -274,8 +274,8 @@ class EcatBus:
     # -- stage 2: cyclic process data ---------------------------------------------------------
     def start_cyclic(self, hard_cap_units, leave_runaway=False, speed_loop=None, torque_filter_hz=None):
         pysoem, m = self.pysoem, self.m
-        if self.n_drives == 2 and (speed_loop or torque_filter_hz):
-            raise RuntimeError('Speed mode and the torque-filter test are not available in the Two knob demo.')
+        if self.n_drives == 2 and speed_loop:
+            raise RuntimeError('Speed mode is not available in the Two knob demo.')
         # 6072h is NOT written any more (18 Nov 2026): writes are permanent on this drive. The torque
         # limit is sent every cycle instead (60E0h/60E1h in the RPDO = the app's cap).
         # Runaway protection C06.20 (2006h:21h) off while the app runs (option A, chosen 18 Nov 2026):
@@ -306,9 +306,11 @@ class EcatBus:
             if self.runaway_note: notes.append(self.runaway_note)
         if torque_filter_hz:
             # v0.3.6: written now, before SAFE-OP, with the power stage off. Recorded in the ledger first.
-            self.runaway_note = ''
-            self.set_for_session(*TORQUE_FILTER, int(torque_filter_hz), '<H')
-            if self.runaway_note: notes.append(self.runaway_note)
+            # 3 Dec: on every drive on the cable (the Two knob demo has two)
+            for k in range(self.n_drives):
+                self.runaway_note = ''
+                self.set_for_session(*TORQUE_FILTER, int(torque_filter_hz), '<H', k)
+                if self.runaway_note: notes.append(self.runaway_note)
         self.runaway_note = ' '.join(notes)
 
         cycle = self.cycle_ns
@@ -673,11 +675,13 @@ class FakePairBus:
         return self.drives[k].read_position()
 
     def start_cyclic(self, hard_cap_units, leave_runaway=False, speed_loop=None, torque_filter_hz=None):
-        if speed_loop or torque_filter_hz:
-            raise RuntimeError('Speed mode and the torque-filter test are not available in the Two knob demo.')
+        if speed_loop:
+            raise RuntimeError('Speed mode is not available in the Two knob demo.')
         for d in self.drives:
             d.start_cyclic(hard_cap_units, leave_runaway)
         self.runaway_note = 'Fake drives: C06.20 left as it is.' if leave_runaway else ''
+        if torque_filter_hz:
+            self.runaway_note += ' Fake drives: C01.03 torque filter %d Hz on both for this session.' % int(torque_filter_hz)
         self.expected_wkc = 6
 
     def request_state(self, op):

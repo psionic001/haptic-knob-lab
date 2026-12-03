@@ -825,7 +825,7 @@ class Controller:
     # -- settings ------------------------------------------------------------
     def cap_limit(self):
         C = self.C
-        return C.FULL_CAP_PCT if self.capUnlocked and self.mode in C.FULL_CAP_MODES else C.HARD_CAP_PCT
+        return C.FULL_CAP_PCT if self.capUnlocked else C.HARD_CAP_PCT     # 3 Dec: universal (see engine.js)
 
     def cap_eff(self):
         return clamp(self.capPct, 0, self.cap_limit())

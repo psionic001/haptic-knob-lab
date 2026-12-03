@@ -202,12 +202,14 @@
       differently from what was asked.</label>`;
   // v0.3.6 torque-filter test (psionic001 21 Nov): C01.03 for this session only. Never remembered: each Connect starts at "yours".
   let tfHz = 0;
-  const tfBox = () => (st && st.twoKnob) ? '' : `<label class="check lk-tf">Torque filter C01.03 for this session:
+  // 3 Dec (psionic001: "I can't seem to find the 112Hz ... 200Hz options"): lost from the screen in the 2 Dec ENABLE/STOP
+  // panel by mistake; back above the adapter list, and for both drives in the Two knob demo
+  const tfBox = () => `<label class="check lk-tf">Torque filter C01.03 for this session:
       <select class="lkTf">${[[0, 'leave as it is (112 Hz on the bench drive)'], [200, '200 Hz (factory default)'], [400, '400 Hz']]
         .map(([v, t]) => `<option value="${v}" ${v === tfHz ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <span class="lk-tf-note">Written to the drive before stage 2 (recorded first) and put back on Disconnect. Press Disconnect
-      before you power off, so the motor goes back to 112 Hz for the rig.</span></label>`;
-  const listenMsg = () => ({ cmd: 'listen', leaveRunaway: leaveRun(), speedLoop: { on: spdOn(), hz: spdHz() }, torqueFilterHz: (st && st.twoKnob) ? null : (tfHz || null) });
+      <span class="lk-tf-note">Choose before ENABLE. Written to the drive(s) as it connects (your setting is recorded first) and
+      put back on Disconnect. Press Disconnect before you power off, so the drive goes back to your own setting.</span></label>`;
+  const listenMsg = () => ({ cmd: 'listen', leaveRunaway: leaveRun(), speedLoop: { on: spdOn(), hz: spdHz() }, torqueFilterHz: tfHz || null });
   const autoMsg = (t) => { const e = $('lkAuto'); if (!e) return; e.textContent = t || ''; e.hidden = !t; };
   function autoStart(enable) { auto = { t0: Date.now(), sent: {}, seen: false, lookAt: 0, enable: !!enable }; autoMsg('Connecting…'); focusLink(); }
   // v0.4.0 (psionic001, 2 Dec): after Start, fold the Safety panel away so the Drive link (and the direction
@@ -326,11 +328,12 @@
              No torque until you turn the knob.</p>
            <p class="hint-s lk-bench">${bench}</p>
            <select id="lkAdapter" class="lk-select" title="The network adapter the drive is plugged into"></select>
+           ${tfBox()}
            <div class="lk-row">${btn('lkFake', 'Fake drive (test)')}${btn('lkWizard', 'Set-up wizard')}</div>`;
     } else {
       h = `${dcHTML('lk')}
            <div class="kvs">${row('Drive', 'lkName')}${row('State', 'lkDs')}${row('Fault', 'lkFault')}
-             ${row('Torque', 'lkTq')}${row('Lost frames / stalls', 'lkLost')}</div>
+             ${row('Torque', 'lkTq')}${row('Lost frames / stalls', 'lkLost')}${row('Torque filter C01.03', 'lkTfNow')}</div>
            ${two ? knobBBlock() : ''}
            <div class="lk-row" id="lkPendRow" hidden>${btn('lkRestore', 'Put back drive settings', 'btn-feel')}</div>
            ${two ? `<p class="hint-s lk-bench">${bench}</p>` : ''}
@@ -348,6 +351,7 @@
     if (ad) ad.onchange = () => { if (ad.value) localStorage.setItem('hkl-adapter', ad.value); };
     on('lkFake', () => { autoStart(); auto.fake = true; post({ cmd: 'connect', fake: true }); });
     on('lkWizard', () => wzOpen(false));
+    document.querySelectorAll('.lkTf').forEach(b => b.onchange = () => { tfHz = +b.value || 0; });
     on('lkDisc', () => { auto = null; autoMsg(''); post({ cmd: 'disconnect' }); });
     dcWire('lk');
     on('lkRestore', () => post({ cmd: 'restoreSettings' }));
@@ -491,7 +495,9 @@
     const run = i['C06.20 runaway protection'];
     set('lkRun', run == null ? 'unread' : run ? 'ON (may trip Er06.0)' : 'off', run ? 'warn' : '');
     set('lkSync', i['C13.05 sync mode'] == null ? 'unread' : String(i['C13.05 sync mode']));
-    set('lkTfNow', i['C01.03 torque filter (Hz)'] == null ? 'unread' : i['C01.03 torque filter (Hz)'] + ' Hz');
+    const tfTxt = v => v == null ? 'unread' : v + ' Hz';
+    const tfB = st.twoKnob && st.b ? (st.b.info || {})['C01.03 torque filter (Hz)'] : undefined;
+    set('lkTfNow', st.twoKnob ? `A: ${tfTxt(i['C01.03 torque filter (Hz)'])} · B: ${tfTxt(tfB)}` : tfTxt(i['C01.03 torque filter (Hz)']));
     set('lk6072', i['Max torque 6072 (0.1 % rated)'] == null ? 'unread' : (i['Max torque 6072 (0.1 % rated)'] / 10) + ' %');
     set('lkGear', `${i['Gear ratio 6091:1 (motor)'] ?? '?'} : ${i['Gear ratio 6091:2 (shaft)'] ?? '?'}`);
     const u = st.units || {};

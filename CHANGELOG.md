@@ -4,6 +4,15 @@ All dates 2026. "Bench" means tested on the real servo; "simulator" means the si
 [DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
 
 ## v0.4.0 (2 Dec; simulator and fake drives)
+- **Full-power unlock works in every mode** (3 Dec: "Full power unlock should be universal"). Spring, Set
+  Position, Drag, Non-Newtonian, Notches, Radio Tuner and Gear Backlash were held at 50 % because they buzzed above
+  it in the simulator; they now go to 100 % too, and the warning says so.
+- **Full-power warning is a box in the middle of the page**: tick "I understand the dangers", then Unlock (Cancel or
+  Esc closes it). It replaces the browser's confirm box, which froze the page: the worker lost contact with the screen
+  and switched the drives off (bench log 3 Dec 10:57:50), so ENABLE had to be pressed a second time.
+- **Torque filter C01.03 choice is back** (leave as it is / 200 Hz / 400 Hz), under the adapter list before ENABLE.
+  It was lost by mistake from the screen in the 2 Dec ENABLE/STOP panel. It now works in the Two knob demo too:
+  recorded, set and put back on both drives. The Drive link panel shows the value in use.
 - **No mode unwinds whole turns any more** (3 Dec, bench: Flywheel -> Menu List / Bungee, and Flywheel -> Gear
   Backlash -> Bungee "fully unwind"). Landing on any one-knob mode drops whole turns, same dial position. A mode
   with a rest zone (Spring and Learn PID: zero; End Stops: inside the cushion; Magnetic Ends: between the ends;

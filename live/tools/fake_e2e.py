@@ -166,7 +166,8 @@ def full_power_and_filter_session():
               and any(e.startswith('FULL POWER unlocked') for e in r.events()), str(s.get('capUnits')))
         r.cmd(cmd='mode', mode='spring')
         time.sleep(0.2)
-        check('unlocked: Spring is still held to 50 %', r.status().get('capUnits') == 500, str(r.status().get('capUnits')))
+        # 3 Dec (psionic001: "Full power unlock should be universal"): Spring gets the full cap too now
+        check('unlocked: Spring gets 80 % too (universal)', r.status().get('capUnits') == 800, str(r.status().get('capUnits')))
         r.cmd(cmd='mode', mode='flywheel')
         r.cmd(cmd='settings', capUnlock=False, capPct=80)
         time.sleep(0.2)

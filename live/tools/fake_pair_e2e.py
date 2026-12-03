@@ -40,8 +40,12 @@ def rel(s, k):
 
 def to_feel(r, params):
     r.cmd(cmd='settings', capPct=30, params={'pair': params})
-    r.cmd(cmd='listen')
-    r.wait(lambda s: s['stage'] == 'listen')
+    r.cmd(cmd='listen', torqueFilterHz=400)       # 3 Dec: the torque-filter test now works with two drives
+    s = r.wait(lambda s: s['stage'] == 'listen')
+    check('two drives: torque filter 400 Hz accepted on both', s.get('torqueFilterHz') == 400
+          and s['info'].get('C01.03 torque filter (Hz)') == 400 and s['b']['info'].get('C01.03 torque filter (Hz)') == 400,
+          '%s / %s / %s' % (s.get('torqueFilterHz'), s['info'].get('C01.03 torque filter (Hz)'),
+                            s['b']['info'].get('C01.03 torque filter (Hz)')))
     r.wait(lambda s: s['link']['healthyS'] > 3.2, 6)
     r.cmd(cmd='feel', checklist=True)
     return r.wait(lambda s: s['stage'] == 'feel')

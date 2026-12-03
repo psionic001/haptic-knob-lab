@@ -255,24 +255,13 @@ function setFold(btn, open) {
     // v0.3.6 full-power unlock (psionic001 21 Nov). Never saved: every page load starts locked at 50 %.
     const ul = document.createElement('label'); ul.className = 'check full-power';
     ul.innerHTML = `<input type="checkbox" id="capUnlock" ${ctl.capUnlocked ? 'checked' : ''}> <b>Unlock full power (100 %)</b>`
-      + (ctl.capUnlocked ? `<div class="full-power-note">FULL POWER ON. Up to ${C.RATED_NM.toFixed(2)} N·m in: ${FULL_NAMES()}.
-         Other modes stay at ${C.HARD_CAP_PCT} %.</div>` : '');
+      + (ctl.capUnlocked ? `<div class="full-power-note">FULL POWER ON. Up to ${C.RATED_NM.toFixed(2)} N·m in every mode.</div>` : '');
     host.appendChild(ul);
+    const apply = on => { ctl.setCapUnlock(on); buildSafety(); save(); $('hardCap').textContent = hardCapText(); };
     ul.querySelector('input').onchange = e => {
-      if (e.target.checked) {
-        const ok = window.confirm('FULL POWER WARNING\n\n'
-          + 'This doubles the torque limit to 100 % of rated (' + C.RATED_NM.toFixed(2) + ' N·m).\n\n'
-          + '- The knob can snap or spin out of your fingers hard enough to hurt.\n'
-          + '- Clamp the motor down. Keep hair, sleeves, cables and loose parts clear of the knob.\n'
-          + '- Hold the knob firmly and keep STOP / the E-stop within reach.\n'
-          + '- Raise the cap a little at a time.\n'
-          + '- Only these modes go above ' + C.HARD_CAP_PCT + ' %: ' + FULL_NAMES() + '.\n'
-          + '  The others become unstable above ' + C.HARD_CAP_PCT + ' % and stay there.\n\n'
-          + 'It locks again when you untick this or reload the page.\n\nUnlock full power?');
-        if (!ok) { e.target.checked = false; return; }
-      }
-      ctl.setCapUnlock(e.target.checked); buildSafety(); save();
-      $('hardCap').textContent = hardCapText();
+      if (!e.target.checked) return apply(false);
+      e.target.checked = false;                     // only ticked once the warning is accepted
+      fullPowerWarning(() => apply(true));
     };
     buildParam(host, { k: 'tripRpm', label: 'Overspeed trip', min: 100, max: 600, step: 10, unit: ' rpm' },
       tripObj, () => { ctl.tripRpm = tripObj.tripRpm; save(); }, COL.amber);
@@ -296,9 +285,39 @@ function setFold(btn, open) {
   };
   setSafetyOpen(true);   // always starts expanded (psionic001, 18 Nov)
   $('safetyToggle').onclick = () => setSafetyOpen($('safetyBody').hidden);
+  // 3 Dec (psionic001: "Full power unlock should be universal ... a warning popup in the middle of screen for user to
+  // accept the dangers"). An on-page box, not window.confirm: confirm froze the page, the worker lost contact with
+  // the screen and switched the drives off (log 3 Dec 10:57:50), so ENABLE had to be pressed again.
+  function fullPowerWarning(onAccept) {
+    const ov = document.createElement('div'); ov.className = 'fp-overlay';
+    ov.innerHTML = `<div class="fp-box" role="alertdialog" aria-modal="true" aria-labelledby="fpTitle">
+        <h2 id="fpTitle">⚠ FULL POWER WARNING</h2>
+        <p>This doubles the torque limit to <b>100 % of rated (${C.RATED_NM.toFixed(2)} N·m)</b>, in every mode.</p>
+        <ul>
+          <li>The knob can snap or spin out of your fingers hard enough to hurt.</li>
+          <li>Clamp the motor down. Keep hair, sleeves, cables and loose parts clear of the knob.</li>
+          <li>Hold the knob firmly and keep STOP (Space) and the mains switch within reach.</li>
+          <li>Raise the cap a little at a time.</li>
+          <li>Some modes (Spring, Set Position, Drag, Non-Newtonian, Notch, Radio Tuner, Gear Backlash) buzzed or
+            shook above ${C.HARD_CAP_PCT} % in the simulator. If one does, press STOP and lower the cap.</li>
+        </ul>
+        <p class="fp-small">It locks again when you untick it or reload the page.</p>
+        <label class="fp-accept"><input type="checkbox" id="fpOk"> I understand the dangers</label>
+        <div class="fp-btns"><button class="btn btn-ghost" id="fpNo">Cancel</button>
+          <button class="btn fp-yes" id="fpYes" disabled>Unlock full power</button></div>
+      </div>`;
+    document.body.appendChild(ov);
+    const close = () => { ov.remove(); document.removeEventListener('keydown', esc, true); };
+    const esc = e => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+    document.addEventListener('keydown', esc, true);
+    ov.querySelector('#fpOk').onchange = e => { ov.querySelector('#fpYes').disabled = !e.target.checked; };
+    ov.querySelector('#fpNo').onclick = close;
+    ov.querySelector('#fpYes').onclick = () => { close(); onAccept(); };
+    ov.querySelector('#fpNo').focus();
+  }
   function FULL_NAMES() { return C.FULL_CAP_MODES.filter(id => id !== 'free').map(id => (MODE_BY_ID[id] || { name: id }).name).join(', '); }
   function hardCapText() {
-    return ctl.capUnlocked ? C.FULL_CAP_PCT + ' % (' + C.RATED_NM.toFixed(2) + ' N·m) in the full-power modes, ' + C.HARD_CAP_PCT + ' % in the rest (UNLOCKED)'
+    return ctl.capUnlocked ? C.FULL_CAP_PCT + ' % (' + C.RATED_NM.toFixed(2) + ' N·m) in every mode (UNLOCKED)'
       : C.HARD_CAP_PCT + ' % (' + (C.HARD_CAP_PCT / 100 * C.RATED_NM).toFixed(2) + ' N·m)';
   }
   $('hardCap').textContent = hardCapText();

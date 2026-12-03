@@ -32,7 +32,7 @@ class Slave:
         self.state = 2
         self.od = {(0x6064, 0): struct.pack('<i', 1000 * (k + 1)), (0x6041, 0): struct.pack('<H', 0x0250),
                    (0x603F, 0): struct.pack('<H', 0), (0x1008, 0): b'A6-EC\x00',
-                   (0x2006, 0x21): struct.pack('<H', 1)}
+                   (0x2006, 0x21): struct.pack('<H', 1), (0x2001, 0x04): struct.pack('<H', 112 + k)}
         self.output = bytes(0)
         self.input = bytes(25)
         self.config_func = None
@@ -173,6 +173,20 @@ check('both put back and verified', b.restored == ['C06.20 runaway protection re
       b.restored)
 check('ledger cleared', not dl.load_ledger(LEDGER))
 check('SYNC0 disarmed on both', sorted(c[1] for c in calls if c[0] == 'dc_sync' and not c[2]) == [0, 1])
+
+# --- (3 Dec) the torque-filter test on two drives: recorded per drive, written to both, both put back
+calls.clear()
+b = bus()
+b.open()
+b.start_cyclic(500, torque_filter_hz=400)
+led = dl.load_ledger(LEDGER)
+check('C01.03 recorded for both drives', {'2001:4', '2/2001:4'} <= set(led) or {'2001:04', '2/2001:04'} <= set(led), sorted(led))
+w = [c for c in calls if c[0] == 'sdo_write' and c[2] == '0x2001' and c[3] == 4]
+check('C01.03 = 400 written to both drives', sorted(c[1] for c in w) == [0, 1] and all(c[4] == '9001' for c in w), w)
+b.close()
+back = [dl.decode_value(b.ss[k].od[(0x2001, 4)], '<H') for k in (0, 1)]
+check('both drives put back to their own C01.03 (112, 113)', back == [112, 113] and not b.restore_failed, (back, b.restored))
+check('ledger cleared after the filter test', not dl.load_ledger(LEDGER))
 
 # --- restore fails on drive 2 only
 b = bus()

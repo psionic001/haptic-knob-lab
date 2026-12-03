@@ -1146,7 +1146,8 @@ const HK = (() => {
       this.copperW = 0;
     }
 
-    capLimit() { return this.capUnlocked && C.FULL_CAP_MODES.includes(this.mode) ? C.FULL_CAP_PCT : C.HARD_CAP_PCT; }
+    // 3 Dec (psionic001: "Full power unlock should be universal"): every mode, the user accepts the warning first
+    capLimit() { return this.capUnlocked ? C.FULL_CAP_PCT : C.HARD_CAP_PCT; }
     capEff() { return clamp(this.capPct, 0, this.capLimit()); }      // the cap actually in use in this mode
     capNm() { return this.capEff() / 100 * C.RATED_NM; }
     capUnits() { return Math.round(this.capEff() * 10); }   // 60E0h/60E1h value

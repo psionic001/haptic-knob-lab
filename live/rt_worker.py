@@ -530,9 +530,8 @@ class Worker:
             if 'capUnlock' in m and bool(m['capUnlock']) != ctl.capUnlocked:
                 ctl.set_cap_unlock(bool(m['capUnlock']))           # v0.3.6 full-power unlock (Safety panel)
                 if ctl.capUnlocked:
-                    self.event('FULL POWER unlocked: cap up to %d %% (%.2f N.m) in %s. Other modes stay at %d %%.'
-                               % (hk.Const.FULL_CAP_PCT, hk.Const.FULL_CAP_PCT / 100 * hk.Const.RATED_NM,
-                                  ', '.join(hk.Const.FULL_CAP_MODES), hk.Const.HARD_CAP_PCT), 'warn')
+                    self.event('FULL POWER unlocked: cap up to %d %% (%.2f N.m) in every mode.'
+                               % (hk.Const.FULL_CAP_PCT, hk.Const.FULL_CAP_PCT / 100 * hk.Const.RATED_NM), 'warn')
                 else:
                     self.event('Full power locked again: cap back to %d %% at most.' % hk.Const.HARD_CAP_PCT)
             if 'capPct' in m: ctl.set_cap(m['capPct'])
@@ -778,10 +777,9 @@ class Worker:
             # v0.2.15 speed mode: the drive's own speed loop does Drag, Non-Newtonian and Learn PID's D.
             sl = (m or {}).get('speedLoop') or {}
             speed = None
-            if self.pairs and (sl.get('on') or (m or {}).get('torqueFilterHz')):
-                self.event('Two knob demo: speed mode and the torque-filter test are off for this session.', 'warn')
+            if self.pairs and sl.get('on'):          # 3 Dec: the torque-filter test works on both drives now
+                self.event('Two knob demo: speed mode is off for this session.', 'warn')
                 sl = {}
-                m = dict(m or {}, torqueFilterHz=None)
             if sl.get('on'):
                 hz = hk.clamp(float(sl.get('hz') or 25), 5, 50)
                 speed = {'gain_units': int(round(hz * 10))}
@@ -790,6 +788,10 @@ class Worker:
             tf = int(tf) if tf in dl.TORQUE_FILTER_CHOICES else None
             self.bus.start_cyclic(hk.Const.FULL_CAP_PCT * 10, leave_runaway=leave, speed_loop=speed, torque_filter_hz=tf)
             self.torque_filter_hz = tf
+            if tf:   # 3 Dec: set_for_session read it back from each drive, so show the new value
+                self.info['C01.03 torque filter (Hz)'] = tf
+                if self.pairs and isinstance(getattr(self, 'info2', None), dict):
+                    self.info2['C01.03 torque filter (Hz)'] = tf
             if tf:
                 self.event('Torque filter test: C01.03 set to %d Hz for this session (yours is put back on Disconnect; '
                            'check the log says "put back ... (confirmed)").' % tf, 'warn')
