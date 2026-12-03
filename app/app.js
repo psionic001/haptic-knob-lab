@@ -335,8 +335,10 @@ function setFold(btn, open) {
 
   // Enable / stop
   let enProg = 0;                                   // 3 Dec: ENABLE progress wipe, eased (0-1)
+  let enClickAt = -1e9;                             // 3 Dec: quick wipe for an ENABLE that needs no start-up (after STOP)
   function doStop() { ctl.stop(); bridge.send({ cmd: 'stop' }); }
   $('enableBtn').onclick = () => {
+    enClickAt = performance.now();
     if (bridge.oneButton && bridge.oneButton()) return;      // v0.3.2: live, wizard done: one button does it all
     if (!bridge.active()) ctl.enable(); bridge.send({ cmd: 'enable' });
   };
@@ -1476,7 +1478,11 @@ function setFold(btn, open) {
     statusDot();
     $('enableBtn').disabled = act || st === 'waiting' || (bridge.enableBlocked ? bridge.enableBlocked() : false);
     // 3 Dec: ENABLE shows it coming online: dark blue, wiped left to right with bright blue
-    const pr = bridge.startProgress ? bridge.startProgress() : null, eb = $('enableBtn');
+    let pr = bridge.startProgress ? bridge.startProgress() : null;
+    const eb = $('enableBtn'), sinceClick = performance.now() - enClickAt;
+    // 3 Dec (psionic001: "we lost the button animation"): after STOP the drive is still connected, so ENABLE is
+    // instant and the start-up wipe never ran. Give that a quick 0.6 s wipe ending in the ONLINE light blue.
+    if (pr == null && sinceClick < 700) pr = Math.min(1, sinceClick / 450);
     eb.classList.toggle('live', act || st === 'waiting');
     { const t = act || st === 'waiting' ? 'ONLINE' : 'ENABLE'; if (eb.textContent !== t) eb.textContent = t; }   // 3 Dec (psionic001): ONLINE once the motor is live
     if (pr == null) {
