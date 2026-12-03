@@ -1443,6 +1443,7 @@ function setFold(btn, open) {
     $('enableBtn').disabled = act || st === 'waiting' || (bridge.enableBlocked ? bridge.enableBlocked() : false);
     // 3 Dec: ENABLE shows it coming online: dark blue, wiped left to right with bright blue
     const pr = bridge.startProgress ? bridge.startProgress() : null, eb = $('enableBtn');
+    eb.classList.toggle('live', act || st === 'waiting');
     if (pr == null) {
       if (eb.classList.contains('starting')) { eb.classList.remove('starting'); enProg = 0; }
     } else {
