@@ -49,7 +49,7 @@ class Const:
     # ---- HARD SAFETY CEILING (must match engine.js) ----
     HARD_CAP_PCT = 50
     FULL_CAP_PCT = 100         # v0.3.6 full-power unlock (see engine.js)
-    FULL_CAP_MODES = ('free', 'endstop', 'flywheel', 'magnet', 'ratchet', 'switch', 'texture', 'menu', 'bungee', 'safe',
+    FULL_CAP_MODES = ('free', 'endstop', 'flywheel', 'choc', 'magnet', 'ratchet', 'switch', 'texture', 'menu', 'bungee', 'safe',
                       'pid', 'drone')
     # ----------------------------------------------------
     RATED_NM = 2.39
@@ -71,6 +71,22 @@ class Const:
     NO_RAMP = ('drag', 'nonnewt', 'setpos', 'backlash')   # only ever resist motion: full strength at once
     FAST_RAMP = ('notch', 'switch', 'texture', 'ratchet', 'endstop', 'menu', 'radio', 'safe')   # a fraction of a step at most: 20 ms
     FAST_RAMP_S = 0.02
+    AUTO_START = ('clock',)    # 5 Dec: start without a touch, fading in over AUTO_RAMP_S (see engine.js)
+    AUTO_RAMP_S = 3.0
+    LATCH_VMAX = 6.3           # 6 Dec Push Latch / Soft-Close Drawer (see engine.js)
+    DRAWER_R = 0.02
+    DRAWER_DAMP = 60
+    DRAWER_CREEP = 1.0
+    CHOC_FLIP_NM = 0.6         # 5 Dec Chocolate Wheel flipper (see engine.js)
+    CHOC_FLIP_DEG = 7
+    CHOC_FRIC_NM = 0.05
+    CHOC_HAND_RISE_S = 0.02
+    CHOC_HAND_S = 0.3
+    CHOC_HAND_KEEP = 0.3
+    CLICK_FULL_HZ = 40         # 5 Dec: detent clicks fade out from here... (see engine.js; 5 Dec: was 12)
+    CLICK_NONE_HZ = 80         # ...to none here (5 Dec: was 30)
+    CLICK_QUIET_N = 30         # 5 Dec: cycles after a click whose reversals the oscillation cut ignores
+    CLICK_REV_EXTRA = 0.5      # 5 Dec: extra steps a click the other way needs
     CLICK_HYST = 0.15          # click pulse: steps past the hump before it can fire again
     SING_MAX_FRACTION = 0.15
     SING_MAX_HZ = 250
@@ -100,6 +116,14 @@ class Const:
     DRONE_U = 0.6
     DRONE_KC = 2.5
     DRONE_CD = 0.5
+    FOLLOW_RPM = 30           # v0.5.0 Responsive modes (see engine.js)
+    FOLLOW_SOFT_DEG = 4
+    TICK_S = 0.08
+    METRO_RPM = 60
+    CLOCK_FULL_DEG = 6
+    FOLLOW_TICK = 0.6
+    FOLLOW_KV = 0.6
+    FOLLOW_K = 2.5
 
     def __init__(self, loop_hz=1000, counts_per_rev=131072):
         self.LOOP_HZ = loop_hz
@@ -175,6 +199,9 @@ class State:
         self.nut = 0.0
         self.tooth = 0
         self.clickIdx = None
+        self.clickT = None        # 5 Dec: time of the last detent click (st.now)
+        self.clickDir = 0         # 5 Dec: direction of the last detent click
+        self.pulseQuiet = 0       # 5 Dec: cycles the oscillation cut still ignores reversals (click pulse)
         self.pulseLeft = 0
         self.pulseN = 0
         self.pulseDir = 0
@@ -213,6 +240,19 @@ class State:
         self.homeLo = 0.0
         self.homeHi = 0.0
         self.pairLim = 0.0        # v0.4.0 gearbox: speed knob A may be driven to (rpm), set by Pair
+        self.now = 0.0            # v0.5.0 Responsive: clock seconds this cycle (time + clockOff)
+        self.ftgt = 0.0           # ... the target angle the knob follows (rad from zero)
+        self.flim = 0.0           # ... speed the motor may drive it to (rpm)
+        self.clkN = None          # ... Clock: last whole second (tick)
+        self.beatN = None         # ... Metronome: last beat
+        self.fx = None            # ... the rate-limited stand-in for the target (rad from zero)
+        self.fwalk = False        # ... Clock: still walking to the right time after the start
+        self.flipU = None         # 5 Dec Chocolate Wheel: last peg position past the flipper (rad)
+        self.latch = None         # 6 Dec Push Latch: catch closed? (None = decide from where the knob is)
+        self.lArm = True          # ... the next bottoming-out may move the catch
+        self.lT = 0.0             # ... how long the door has been settled (s)
+        self.flipS = 0            # 5 Dec ... the side the blade is bent to by a peg (0 = hanging straight)
+        self.fcatch = False       # ... catching up to it (no ticks meanwhile)
 
 
 def pulse_fire(st, sharp, direction, cap):
@@ -222,6 +262,7 @@ def pulse_fire(st, sharp, direction, cap):
     st.pulseLeft = st.pulseN
     st.pulseDir = direction
     st.pulseA = cap * (0.3 + 0.5 * x)
+    st.pulseQuiet = Const.CLICK_QUIET_N
 
 
 def pulse_torque(st):
@@ -238,13 +279,66 @@ def detent_click(C, st, sharp, u, cap):
     if st.clickIdx is None:
         st.clickIdx = math.floor(u + 0.5)
         return
-    h = 0.5 + C.CLICK_HYST
-    if u > st.clickIdx + h:
-        st.clickIdx = math.floor(u + 0.5)
-        pulse_fire(st, sharp, 1, cap)
-    elif u < st.clickIdx - h:
-        st.clickIdx = math.floor(u + 0.5)
-        pulse_fire(st, sharp, -1, cap)
+    h = 0.5 + C.CLICK_HYST          # 5 Dec: a click the other way needs CLICK_REV_EXTRA more (see engine.js)
+    hu = h + (C.CLICK_REV_EXTRA if st.clickDir == -1 else 0)
+    hd = h + (C.CLICK_REV_EXTRA if st.clickDir == 1 else 0)
+    d = 0
+    if u > st.clickIdx + hu:
+        d = 1
+    elif u < st.clickIdx - hd:
+        d = -1
+    if not d:
+        return
+    st.clickIdx = math.floor(u + 0.5)
+    # 5 Dec: clicks fade out as they come faster (see engine.js detentClick)
+    dt = 1.0 if st.clickT is None else st.now - st.clickT
+    st.clickT = st.now
+    same = d == st.clickDir
+    st.clickDir = d
+    f = clamp((C.CLICK_NONE_HZ - 1 / max(dt, 1e-3)) / (C.CLICK_NONE_HZ - C.CLICK_FULL_HZ), 0, 1)
+    if f > 0:
+        pulse_fire(st, sharp, d, cap)
+        st.pulseA *= f
+        if not same:
+            st.pulseQuiet = 0
+
+
+def wrap_pi(x):
+    """v0.5.0: angle into [-pi, pi) (see engine.js wrapPi)"""
+    return x - TAU * math.floor((x + math.pi) / TAU)
+
+
+def follow(C, p, th, tgt, wt, w, cap, st, wrap):
+    """v0.5.0 Responsive: soft spring + damper toward a rate-limited stand-in for the target (see engine.js follow)"""
+    F = (p['strength'] / 100) * cap
+    k = F / d2r(C.FOLLOW_SOFT_DEG)
+    limited = False
+    if k > C.FOLLOW_K:
+        k = C.FOLLOW_K
+        limited = True
+    c = min(2 * 0.7 * math.sqrt(k * C.J), C.C_STABLE)
+    x = th - wrap_pi(th - tgt) if wrap else tgt
+    xv = wt
+    if st is not None:
+        if st.fx is None:
+            st.fx = th
+        d = wrap_pi(tgt - st.fx) if wrap else tgt - st.fx
+        lim = (abs(wt) + from_rpm(C.FOLLOW_RPM)) * C.DT
+        E = d2r(C.FOLLOW_SOFT_DEG)
+        x = st.fx + clamp(d, -lim, lim)
+        st.fcatch = abs(d) > lim                  # (no ticks while catching up)
+        if st.fcatch:
+            xv = clamp(d, -lim, lim) / C.DT       # catching up (see engine.js)
+        x = th + clamp(x - th, -E, E)
+        st.fx = x
+    ff = min(F, C.FLY_FF) * math.tanh(xv / 0.1) if xv == wt else 0.0
+    T = clamp(-k * (th - x), -F, F) - c * (w - xv) + ff
+    vc = from_rpm(C.FOLLOW_RPM)            # push like a speed servo (see engine.js)
+    if T > 0:
+        T = min(T, C.FOLLOW_KV * C.C_STABLE * (max(wt, 0) + vc - w))
+    elif T < 0:
+        T = max(T, C.FOLLOW_KV * C.C_STABLE * (min(wt, 0) - vc - w))
+    return T, limited
 
 
 def pid_gains(C, p):
@@ -597,9 +691,9 @@ def mode_torque(C, mid, p, th, w, a, cap, st):
             limited = True
         T = (A * noise(th / g) * math.tanh(abs(w) / 0.3) - 0.02 * cap * math.tanh(w / 0.3)
              - C.settle_damp(2 * A / g, w) * w)
-    elif mid == 'flywheel':
-        r = p['dia'] / 2000
-        Jv = 0.5 * p['mass'] * r * r
+    elif mid in ('flywheel', 'choc', 'drawer'):
+        r = p['dia'] / 2000 if mid != 'drawer' else 0.0
+        Jv = p['mass'] * C.DRAWER_R * C.DRAWER_R if mid == 'drawer' else 0.5 * p['mass'] * r * r
         if st is None:
             T = -min(cap, 0.8 * C.C_STABLE * abs(w)) * sign(w)
         elif Jv < 2e-5:
@@ -620,14 +714,70 @@ def mode_torque(C, mid, p, th, w, a, cap, st):
                 limited = True
             ff = C.FLY_FF * math.tanh(st.wv / 0.5) * clamp(3 - abs(Tc) / C.FLY_DEADBAND, 0.0, 1.0)
             dz = sign(Tc) * max(0.0, abs(Tc) - C.FLY_DEADBAND)
-            fr = (p['fric'] / 100) * (0.04 * cap * math.tanh(st.wv / 0.5) + 0.0005 * st.wv)
+            if mid == 'choc':   # axle friction that doesn't shrink with the cap (see engine.js)
+                fr = (p['fric'] / 100) * (C.CHOC_FRIC_NM * math.tanh(st.wv / 0.2) + 0.0005 * st.wv)
+            else:
+                fr = (p['fric'] / 100) * (0.04 * cap * math.tanh(st.wv / 0.5) + 0.0005 * st.wv)
             rv = st.wv - w
-            st.fh = max(clamp(abs(Tc) / C.FLY_DEADBAND - 1, 0.0, 1.0), (st.fh or 0.0) * math.exp(-C.DT / C.FLY_HAND_S))
+            if mid in ('choc', 'drawer'):   # a hand only counts when it brakes the wheel (see engine.js)
+                f0 = st.fh or 0.0
+                h = clamp(abs(Tc) / C.FLY_DEADBAND - 1, 0.0, 1.0) if (Tc * st.wv > 0 or f0 > C.CHOC_HAND_KEEP) else 0.0
+                st.fh = (f0 + (h - f0) * (1 - math.exp(-C.DT / C.CHOC_HAND_RISE_S)) if h > f0
+                         else max(h, f0 * math.exp(-C.DT / C.CHOC_HAND_S)))
+            else:
+                st.fh = max(clamp(abs(Tc) / C.FLY_DEADBAND - 1, 0.0, 1.0), (st.fh or 0.0) * math.exp(-C.DT / C.FLY_HAND_S))
             hand = st.fh
             dmp = (hand * C.FLY_WD * math.sqrt(C.FLY_KC * Jv) * sign(rv) * max(0.0, abs(rv) - C.FLY_WD_DB * (1 - hand))) if rv * st.wv > 0 else 0.0
-            st.wv += C.DT * (-dz - fr - dmp) / Jv
+            Tf = 0.0
+            if mid == 'choc':                      # 5 Dec: the rubber flipper (see engine.js)
+                S = TAU / max(1, _js_round(p['n']))
+                Wf = d2r(C.CHOC_FLIP_DEG)
+                u = st.wvAngle - S * _js_round(st.wvAngle / S)
+                if st.flipU is not None:      # 5 Dec: a one-sided rubber blade (see engine.js)
+                    crossed = abs(u) < Wf and abs(st.flipU) < Wf and (u < 0) != (st.flipU < 0)
+                    if not st.flipS:
+                        if crossed:
+                            st.flipS = -1 if u < 0 else 1
+                    elif u * st.flipS < 0:
+                        st.flipS = 0
+                    elif abs(u) >= Wf:
+                        st.flipS = 0
+                        if p['click'] > 0:
+                            pulse_fire(st, 90, sign(st.wv) or 1, cap)
+                            st.pulseA *= p['click'] / 100
+                if st.flipS:
+                    Tf = (-st.flipS * (p['flip'] / 100) * C.CHOC_FLIP_NM * min(1.0, abs(u) / Wf)
+                          * (p['rubber'] / 100 if st.flipS * st.wv < 0 else 1))
+                st.flipU = u
+            if mid == 'drawer':                    # 6 Dec Soft-Close Drawer (see engine.js)
+                Z = d2r(p['zone'])
+                c = (p['soft'] / 100) * Jv * C.DRAWER_DAMP
+                if -Z < st.wvAngle < 0 and c > 0:
+                    Tf = c * C.DRAWER_CREEP - (c * st.wv if st.wv > 0 else 0.0)
+            st.wv += C.DT * (-dz - fr - dmp + Tf) / Jv
             st.wvAngle += st.wv * C.DT
-            T = clamp(Tc + ff, -cap, cap)
+            if mid == 'drawer':                    # the runners' stops (see engine.js)
+                D = d2r(p['travel'])
+                if st.wvAngle > 0:
+                    if st.wv > 1.5:
+                        pulse_fire(st, 70, 1, cap)
+                        st.pulseA *= min(1.0, st.wv / 15)
+                    st.wvAngle = 0.0
+                    st.wv = min(0.0, st.wv)
+                if st.wvAngle < -D:
+                    if st.wv < -1.5:
+                        pulse_fire(st, 60, -1, cap)
+                        st.pulseA *= min(1.0, -st.wv / 10)
+                    st.wvAngle = -D
+                    st.wv = max(0.0, -0.1 * st.wv)
+            T = clamp(Tc + ff, -cap, cap) + (pulse_torque(st) if mid in ('choc', 'drawer') else 0.0)
+            if mid == 'drawer':                    # knob-side damper and soak (see engine.js)
+                D = d2r(p['travel'])
+                Z = d2r(p['zone'])
+                if w > 0 and -Z < th < d2r(5):
+                    T -= 0.8 * C.C_STABLE * (p['soft'] / 100) * w
+                if th < -D:
+                    T -= 0.8 * C.C_STABLE * w
     elif mid == 'drone':
         B = drone_body(C, p)
         kp, ki, kd = drone_gains(p)
@@ -720,6 +870,40 @@ def mode_torque(C, mid, p, th, w, a, cap, st):
               - C.settle_damp(max(A * 1.6487 / rr, 2 * S / g), w) * w)
         if st is not None:
             st.station = kb
+    elif mid == 'latch':
+        # 6 Dec Push Latch (see engine.js)
+        O = d2r(p['out'])
+        Pp = d2r(p['push'])
+        Lp = d2r(3)
+        F = max((p['spring'] / 100) * 0.25 * cap, min(0.06, 0.5 * cap)) if p['spring'] > 0 else 0.0
+        Kw = 0.8 * C.K_STABLE
+        latched = False
+        if st is not None:
+            if st.latch is None:
+                st.latch = th > -d2r(5)
+                st.lArm = True
+            st.lT = st.lT + C.DT if ((th < Lp + d2r(4)) if st.latch else (th < -d2r(5))) else 0.0
+            if not st.lArm and st.lT >= 0.12:
+                st.lArm = True
+            if st.lArm and th >= Pp - d2r(1.5):
+                st.latch = not st.latch
+                st.lArm = False
+                if p['click'] > 0:
+                    pulse_fire(st, 85, -1, cap)
+                    st.pulseA *= p['click'] / 100
+            latched = st.latch
+        if th > -O and F > 0:
+            vmax = max(C.LATCH_VMAX, F / (0.8 * C.C_STABLE))
+            comp = clamp((th + O) / (O + Pp), 0.0, 1.0)
+            T -= F * (0.35 + 0.65 * comp) * clamp(1 + w / vmax, 0.0, 1.0)
+        if latched and th < Lp:
+            T += min(cap, Kw * (Lp - th)) - (0.5 * C.C_STABLE * w if w < 0 else 0.0)
+        if th > Pp:
+            T -= Kw * (th - Pp) + (0.5 * C.C_STABLE * w if w > 0 else 0.0)
+        if th < -O:
+            T -= 0.3 * C.C_STABLE * w
+        if st is not None:
+            T += pulse_torque(st)
     elif mid == 'bungee':
         S = d2r(p['slack'])
         F = (p['strength'] / 100) * cap
@@ -767,6 +951,69 @@ def mode_torque(C, mid, p, th, w, a, cap, st):
             if st is not None:
                 safe_step(st, p, th / sp, cap)
                 T += pulse_torque(st)
+    elif mid == 'clock':
+        now = st.now if st is not None else 0.0
+        deg = d2r(6)
+        wt = 0.0
+        if p['style'] == 1:
+            tgt = deg * now
+            wt = deg
+        else:
+            n = math.floor(now)
+            s = min((now - n) / C.TICK_S, 1)
+            tgt = deg * (n + s * s * (3 - 2 * s))
+            if s < 1:
+                wt = deg * 6 * s * (1 - s) / C.TICK_S
+            if st is not None:
+                if st.clkN is not None and n != st.clkN and p['click'] > 0 and not st.fcatch:
+                    pulse_fire(st, 100, 1, cap)
+                    st.pulseA *= p['click'] / 100   # 5 Dec: louder, sized to the cap
+                st.clkN = n
+        # 5 Dec: holds the hand on the right second with up to Power (see engine.js)
+        e = wrap_pi(th - tgt)
+        F = min((p['power'] / 100) * C.RATED_NM, cap)
+        k = F / d2r(C.CLOCK_FULL_DEG)
+        if k > C.FOLLOW_K:   # K_STABLE rang at 25 Hz once let go (see engine.js)
+            k = C.FOLLOW_K
+            limited = True
+        c = min(2 * 0.7 * math.sqrt(k * C.J), C.C_STABLE)
+        x = th - e                 # 5 Dec: start walk at FOLLOW_RPM (see engine.js)
+        if st is not None:
+            if st.fx is None:
+                st.fx = th
+                st.fwalk = True
+            if st.fwalk:
+                d = wrap_pi(tgt - st.fx)
+                lim = from_rpm(C.FOLLOW_RPM) * C.DT
+                E = F / k if k > 0 else 0.0
+                if abs(d) <= lim:
+                    st.fwalk = False
+                x = st.fx + clamp(d, -lim, lim)
+                x = min(x, th + E) if d > 0 else max(x, th - E)
+            st.fx = x
+        T = clamp(-k * (th - x) - c * (w - wt), -F, F) + min(F, C.FLY_FF) * math.tanh(wt / 0.1) + pulse_torque(st)
+        if st is not None:
+            st.fcatch = abs(e) > d2r(3)
+            st.ftgt = th - e
+            st.flim = C.FOLLOW_RPM
+    elif mid == 'metro':
+        now = st.now if st is not None else 0.0
+        f = p['bpm'] / 60
+        ph = now * f
+        A = min(d2r(p['swing']), from_rpm(C.METRO_RPM) / (math.pi * f))   # arm top speed (see engine.js)
+        tgt = -A * math.cos(math.pi * ph)
+        wt = A * math.pi * f * math.sin(math.pi * ph)
+        if st is not None:
+            n = math.floor(ph)
+            if st.beatN is not None and n != st.beatN and p['click'] > 0 and not st.fcatch:
+                pulse_fire(st, p['sharp'], -1 if tgt > 0 else 1, cap)   # 5 Dec: sharper end knock (see engine.js)
+                st.pulseA *= (p['click'] / 100) * (1 if n % max(1, _js_round(p['beats'])) == 0 else 0.7)
+            st.beatN = n
+        Tf, limited = follow(C, p, th, tgt, wt, w, cap, st, False)
+        T = Tf + pulse_torque(st)
+        if st is not None:
+            st.ftgt = tgt
+            st.flim = max(C.FOLLOW_RPM, 1.8 * to_rpm(A * math.pi * f))
     elif mid == 'pair':
         # v0.4.0: the torque comes from Pair (it needs both knobs)
         T = (st.pairT or 0.0) if st is not None else 0.0
@@ -790,6 +1037,7 @@ class Controller:
         self.oscTime = 0.0
         self.armBlockUntil = 0.0
         self.spinBlock = False
+        self.autoOk = False       # 5 Dec: AUTO_START may start without a touch (see engine.js)
         self.notice = ''
         self.noticeUntil = 0.0
         self.state = 'disabled'
@@ -818,6 +1066,11 @@ class Controller:
         self.csv = False         # this cycle: send a target speed (CSV) instead of a torque
         self.vt = 0.0            # target speed, rad/s, app frame
         self.spdD = 0.0          # damping in use in speed mode (N.m per rad/s)
+        self.clockOff = 0.0      # v0.5.0 Clock / Metronome: wall-clock seconds minus self.time (set_clock)
+
+    def set_clock(self, sec):
+        """v0.5.0: line the Clock up with real time (see engine.js setClock)"""
+        self.clockOff = sec - self.time
 
     def set_speed_loop(self, Kv, Ti=None):
         self.spd = {'Kv': float(Kv), 'Ti': float(Ti or self.C.SPEED_TI)} if Kv else None
@@ -859,6 +1112,7 @@ class Controller:
             return
         self.state = 'waiting'
         self.stopReason = ''
+        self.autoOk = True
         self._rearm()
         self._land()                          # 3 Dec: ENABLE lands like a mode change (see engine.js)
 
@@ -893,6 +1147,7 @@ class Controller:
             return
         self.mode = mid
         self.st.nut = 0.0
+        self.autoOk = True
         if self.state == 'active':
             self.state = 'waiting'
         if abs(to_rpm(self.w)) > self.C.SWITCH_RPM:
@@ -941,6 +1196,9 @@ class Controller:
         self.singPhase = 0.0
         self.st.anchor = None
         self.st.clickIdx = None
+        self.st.clickT = None
+        self.st.clickDir = 0
+        self.st.pulseQuiet = 0
         self.st.pulseLeft = 0
         self.st.e = 0.0
         self.st.eB = 0.0
@@ -960,6 +1218,15 @@ class Controller:
         self.st.wlast = 0.0
         self.st.wE = 0.0
         self.st.wprev = 0.0
+        self.st.clkN = None
+        self.st.beatN = None
+        self.st.fx = None
+        self.st.fwalk = False
+        self.st.flipU = None
+        self.st.flipS = 0
+        self.st.latch = None
+        self.st.lArm = True
+        self.st.lT = 0.0
 
     # -- the 1 kHz cycle -------------------------------------------------------
     def tick(self, counts):
@@ -985,7 +1252,10 @@ class Controller:
 
         big = abs(to_rpm(self.w)) > 15
         sgn = sign(self.w) if big else 0
-        if sgn and self.lastSign and sgn != self.lastSign:
+        quiet = self.st.pulseQuiet > 0          # 5 Dec: not the reversals a click pulse just caused
+        if quiet:
+            self.st.pulseQuiet -= 1
+        if sgn and self.lastSign and sgn != self.lastSign and not quiet:
             self.reversals.append(self.time)
         if sgn:
             self.lastSign = sgn
@@ -1002,6 +1272,7 @@ class Controller:
             self.ramp = 0.0
             self.st.integ = 0.0
             self.armBlockUntil = self.time + 0.6
+            self.autoOk = False
             self.notice = 'Sustained oscillation: torque cut. Turn the knob to resume.'
             self.noticeUntil = self.time + 6
         if self.state == 'waiting' and self.time < self.armBlockUntil:
@@ -1013,7 +1284,9 @@ class Controller:
         self.time += C.DT
         self.governed = False
 
-        if self.state == 'waiting' and abs(th - self.touchRef) > d2r(C.TOUCH_DEG):
+        if self.state == 'waiting' and (abs(th - self.touchRef) > d2r(C.TOUCH_DEG) or
+                                        (self.autoOk and self.mode in C.AUTO_START and
+                                         self.time >= self.armBlockUntil and not self.spinBlock)):
             self.state = 'active'
             self.ramp = 0.0
             self.st.wv = self.w
@@ -1045,7 +1318,9 @@ class Controller:
             self.effT = clamp(Kv * (vt - self.w), -cap, cap)   # roughly what the drive applies
         elif self.state == 'active':
             self.ramp = 1.0 if self.mode in C.NO_RAMP else min(
-                1.0, self.ramp + C.DT / (C.FAST_RAMP_S if self.mode in C.FAST_RAMP else C.RAMP_S))
+                1.0, self.ramp + C.DT / (C.FAST_RAMP_S if self.mode in C.FAST_RAMP
+                                         else C.AUTO_RAMP_S if self.mode in C.AUTO_START else C.RAMP_S))
+            self.st.now = self.time + self.clockOff
             eff, limited = mode_torque(C, self.mode, self.params[self.mode], th - self.zero,
                                        self.w, self.acc, cap, self.st)
             if self.st.homeSlow:                     # 3 Dec: gentle first return to zero (see engine.js)
@@ -1064,6 +1339,7 @@ class Controller:
                 self.ramp = 0.0
                 eff = 0.0
                 self.armBlockUntil = self.time + 0.6
+                self.autoOk = False
                 self.notice = 'Crashed: the drone ' + why + '. Torque off. Turn the knob to fly again.'
                 self.noticeUntil = self.time + 6
             s = self.sing
@@ -1088,13 +1364,15 @@ class Controller:
 
             rpm_now = abs(to_rpm(self.w))
             lim = min(self.selfRpm, 0.8 * self.tripRpm)
-            if self.mode == 'flywheel':
+            if self.mode in ('flywheel', 'choc', 'drawer'):
                 lim = max(lim, abs(to_rpm(self.st.wv)) * 1.05)
             # v0.4.0 gearbox: knob A may be driven as fast as a hand on knob B makes it go (see engine.js)
             if self.mode == 'pair' and self.st.pairLim > lim:
                 lim = min(self.st.pairLim, 0.8 * self.tripRpm)
             if self.mode in ('magnet', 'switch'):
                 lim = min(lim, C.MAGNET_SNAP_RPM)
+            if self.mode == 'metro':   # 5 Dec: not the Clock any more (see engine.js)
+                lim = min(lim, self.st.flim or C.FOLLOW_RPM)
             if T * self.w > 0 and rpm_now > lim * 0.8:
                 k = clamp((lim - rpm_now) / (lim * 0.2), 0, 1)
                 if k < 1:
@@ -1133,7 +1411,7 @@ class Controller:
                    'pid': self.st.pid, 'nut': self.st.nut, 'db': self.st.db, 'crash': self.st.crash,
                    'menuIdx': self.st.menuIdx, 'station': self.st.station, 'safeStage': self.st.safeStage,
                    'safeOpen': self.st.safeOpen, 'safeRun': self.st.safeRun, 'safeDir': self.st.safeDir,
-                   'safeVis': self.st.safeVis, 'ga': self.st.ga},
+                   'safeVis': self.st.safeVis, 'ga': self.st.ga, 'ftgt': self.st.ftgt, 'flipS': self.st.flipS},
         }
 
 
@@ -1236,11 +1514,18 @@ KEY_BACK_DEG = 3
 FAIL_S, FAIL_HZ = 0.4, 60
 PAIR_FC, PAIR_FC_W = 0.02, 2.0                    # gearbox friction help for knob A (see engine.js)
 PAIR_VFF = 0.6                                     # gearbox speed matching for knob A (see engine.js)
+PAIR_TOP = 0.6                                     # 5 Dec: gear top speed at A, x the trip (see engine.js)
+PAIR_LIM_X = 1.15
+PAIR_TOP_D = 1.0
+PAIR_LEAD_DEG = 1
 TUG_SLIP, TUG_PAUSE_S = 90, 1.5
 SURG_HIST, SURG_SLIP = 256, 90
 SAFE2_HOLD_S, SAFE2_OPEN_S = 0.6, 5
 TUG_HCAP_MAX = 0.75                                # tug handicap: at most a 4:1 lighter gear (see engine.js)
 SURG_NOTCH_DEG = 6
+SURG_ZONE_DEG = 50
+SAFE2_CLICK_SHARP = 20
+SAFE2_CLICK_A = 0.5
 SAFE2_GEAR_SLIP, SAFE2_GEAR_STIFF = 10, 40
 
 
@@ -1270,6 +1555,79 @@ def key_torque(C, x, w, p, cap, held, failed):
     return clamp(T, -cap, cap)
 
 
+# ---------------------------------------------------------------------------
+# v0.6.0 Games (5 Dec): the feel the screen's game asks each knob for (see engine.js gameTorque)
+GAME_ZERO = dict(k=0.0, x0=0.0, v0=0.0, c=0.0, f=0.0, lo=None, hi=None, wk=0.8, bias=0.0, det=0, detA=0.0, detS=0.0,
+                 tap=0.0, tapA=0.0, tapS=80.0, tapD=1, bz=0.0, bzA=0.0, bzHz=60.0, bzMs=0.0, rum=0.0, rumHz=60.0)
+
+
+def _fin(v, d):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float('inf'), float('-inf')):
+        return d
+    return float(v)
+
+
+def game_sanitize(m, old=None):
+    o = dict(old if old is not None else GAME_ZERO)
+    if not isinstance(m, dict):
+        return o
+
+    def n(k, lo, hi):
+        if k in m:
+            o[k] = clamp(_fin(m[k], o[k]), lo, hi)
+    n('k', 0, 20); n('x0', -1e4, 1e4); n('v0', -50, 50); n('c', 0, 1); n('f', 0, 1); n('wk', 0, 1); n('bias', -0.6, 0.6)
+    n('det', 0, 360); o['det'] = _js_round(o['det']); n('detA', 0, 1); n('detS', 0, 100)
+    n('tap', -1e9, 1e9); n('tapA', 0, 1); n('tapS', 0, 100); n('tapD', -1, 1); o['tapD'] = -1 if o['tapD'] < 0 else 1
+    n('bz', -1e9, 1e9); n('bzA', 0, 0.3); n('bzHz', 20, 200); n('bzMs', 0, 600)
+    n('rum', 0, 1); n('rumHz', 30, Const.SING_MAX_HZ)
+    for k in ('lo', 'hi'):
+        if k in m:
+            o[k] = None if m[k] is None else clamp(_fin(m[k], 0.0), -1e4, 1e4)
+    return o
+
+
+def game_torque(C, g, gs, th, w, cap, st, t, live):
+    T = 0.0
+    K = g['k'] * cap
+    if K > 0.8 * C.K_STABLE:
+        K = 0.8 * C.K_STABLE
+    if K > 0:
+        T -= K * (th - g['x0'])
+    if g['c'] > 0:
+        T -= g['c'] * C.C_STABLE * (w - g['v0'])
+    if g['f'] > 0:
+        # (5 Dec, games study) drag slope at standstill kept under 0.8 x C_STABLE (see engine.js)
+        T -= g['f'] * cap * math.tanh(w / max(0.3, g['f'] * cap / (0.8 * C.C_STABLE)))
+    kw = g['wk'] * C.K_STABLE
+    if g['hi'] is not None and th > g['hi']:
+        T -= kw * (th - g['hi']) + 0.3 * C.C_STABLE * w
+    if g['lo'] is not None and th < g['lo']:
+        T -= kw * (th - g['lo']) + 0.3 * C.C_STABLE * w
+    T += g['bias'] * cap
+    if g['det'] > 0:
+        s = TAU / g['det']
+        A = min(g['detA'] * cap, max(0.0, C.K_STABLE - max(0.0, K)) * s / TAU)
+        T += -A * math.sin(TAU * th / s) - C.settle_damp(A * TAU / s, w) * w
+        if live and g['detS'] > 0:
+            detent_click(C, st, g['detS'], th / s, cap)
+    if g['tap'] != gs['tap']:
+        if gs['tap'] is not None and live and g['tapA'] > 0:
+            pulse_fire(st, g['tapS'], g['tapD'], cap)
+            st.pulseA *= g['tapA']
+        gs['tap'] = g['tap']
+    if g['bz'] != gs['bz']:
+        if gs['bz'] is not None and live:
+            gs['bzT0'] = t
+            gs['bzEnd'] = t + g['bzMs'] / 1000
+        gs['bz'] = g['bz']
+    if live and t < gs['bzEnd']:
+        T += g['bzA'] * cap * math.sin(TAU * g['bzHz'] * (t - gs['bzT0']))
+    if live and g['rum'] > 0:
+        # (5 Dec, games study) bounded so a free knob swings under ~10 rpm (see engine.js)
+        T += min(g['rum'] * C.SING_MAX_FRACTION * cap, C.J * TAU * g['rumHz'] * 1.05) * math.sin(TAU * g['rumHz'] * t)
+    return clamp(T, -cap, cap) + pulse_torque(st)
+
+
 class PairState:
     def __init__(self):
         self.off = 0.0
@@ -1293,6 +1651,9 @@ class PairState:
         self.sp, self.holdT, self.openT, self.opens, self.scrambles = 'A', 0.0, -99.0, 0, 0
         self.iA = self.iB = None
         self.rearm = False
+        self.gA, self.gB = game_sanitize(None), game_sanitize(None)          # v0.6.0 Games: each knob's feel
+        self.gsA = dict(tap=None, bz=None, bzT0=0.0, bzEnd=-1.0)
+        self.gsB = dict(tap=None, bz=None, bzT0=0.0, bzEnd=-1.0)
 
 
 class Pair:
@@ -1320,6 +1681,18 @@ class Pair:
 
     def set_free(self, on):
         self.ps.free = bool(on)
+
+    def set_game(self, m):
+        """v0.6.0 Games: the screen's new feel for knob A and/or B (see engine.js setGame)"""
+        ps = self.ps
+        if not isinstance(m, dict):
+            return
+        if m.get('reset'):
+            ps.gA, ps.gB = game_sanitize(None), game_sanitize(None)
+        if isinstance(m.get('A'), dict):
+            ps.gA = game_sanitize(m['A'], ps.gA)
+        if isinstance(m.get('B'), dict):
+            ps.gB = game_sanitize(m['B'], ps.gB)
 
     def _link(self, thA, thB, g, slip_deg, stiff, live, capA, capB):
         a, b, ps = self.a, self.b, self.ps
@@ -1372,10 +1745,17 @@ class Pair:
             g = (-1 if p['reverse'] else 1) / max(1, p['ratio'])
             TA, TB = self._link(thA, thB, g, p['slip'], p['stiff'], live, capA, capB)
             if p['ratio'] > 1:
-                vA = b.w / g
-                lead = PAIR_VFF * C.C_STABLE * (vA - a.w) if vA * (vA - a.w) > 0 else 0.0
-                TA = clamp(TA + fric_assist(TA, a.w) + lead, -capA, capA)
-                a.st.pairLim = abs(to_rpm(b.w)) * max(1, p['ratio']) * 1.15
+                # 5 Dec: gear top speed, and help only while B really leads (see engine.js)
+                top = from_rpm(PAIR_TOP * a.tripRpm)
+                sb = (b.w > 0) - (b.w < 0)
+                b_leads = ps.err * sb > d2r(PAIR_LEAD_DEG)
+                vA = clamp(b.w / g, -top, top)
+                lead = PAIR_VFF * C.C_STABLE * (vA - a.w) if b_leads and vA * (vA - a.w) > 0 else 0.0
+                TA = clamp(TA + (fric_assist(TA, a.w) if b_leads else 0.0) + lead, -capA, capA)
+                a.st.pairLim = min(abs(to_rpm(b.w)) * max(1, p['ratio']) * PAIR_LIM_X, PAIR_TOP * a.tripRpm)
+                over = abs(b.w) - top * abs(g)
+                if over > 0:
+                    TB = clamp(TB - PAIR_TOP_D * C.C_STABLE * over * sb, -capB, capB)
         elif p['kind'] == 2:
             # tug of war / handshake, with handicap (see engine.js)
             h = clamp(p['hcap'] / 100, 0, TUG_HCAP_MAX)
@@ -1446,10 +1826,19 @@ class Pair:
                 wn, u = d2r(SURG_NOTCH_DEG), thB - W
                 if abs(u) < wn:
                     TB -= min(0.5 * capB, 0.25 * C.K_STABLE * wn) * math.sin(math.pi * u / wn) + 0.3 * C.C_STABLE * b.w
-            elif thB > W:
-                TB -= (0.08 if p['obst'] else 0.8) * C.K_STABLE * (thB - W) + 0.3 * C.C_STABLE * b.w
+            else:                                  # 5 Dec: solid from both sides (see engine.js)
+                lo = W + d2r(SURG_ZONE_DEG) - TAU
+                kw = (0.08 if p['obst'] else 0.8) * C.K_STABLE
+                if thB > W:
+                    TB -= kw * (thB - W) + 0.3 * C.C_STABLE * b.w
+                elif thB < lo:
+                    TB -= kw * (thB - lo) + 0.3 * C.C_STABLE * b.w
             TA, TB = clamp(TA, -capA, capA), clamp(TB, -capB, capB)
             ps.err = eB
+        elif p['kind'] == 5:                 # v0.6.0 Games (see engine.js)
+            ps.g, ps.err = None, 0.0
+            TA = game_torque(C, ps.gA, ps.gsA, thA, a.w, capA, a.st, t, live)
+            TB = game_torque(C, ps.gB, ps.gsB, thB, b.w, capB, b.st, t, live)
         elif p['kind'] == 4:
             geared = bool(p['geared']) and ps.sp != 'open'
             if not geared:
@@ -1500,6 +1889,14 @@ class Pair:
                 AA, AB = amp(capA), amp(capB)
                 TA = -AA * math.sin(TAU * thA / sp) - C.settle_damp(AA * TAU / sp, a.w) * a.w
                 TB = -AB * math.sin(TAU * thB / sp) - C.settle_damp(AB * TAU / sp, b.w) * b.w
+                if live:                           # 5 Dec: soft click on every number (see engine.js)
+                    for s, th, cap in ((a.st, thA, capA), (b.st, thB, capB)):
+                        if s.pulseLeft > 0:
+                            continue
+                        i0 = s.clickIdx
+                        detent_click(C, s, SAFE2_CLICK_SHARP, th / sp, cap)
+                        if i0 is not None and s.clickIdx != i0:
+                            s.pulseA *= (p['click'] / 100) * SAFE2_CLICK_A
             if geared:
                 gA, gB = self._link(thA, thB, 1, SAFE2_GEAR_SLIP, SAFE2_GEAR_STIFF, live, capA, capB)
                 TA, TB = clamp(TA + gA, -capA, capA), clamp(TB + gB, -capB, capB)

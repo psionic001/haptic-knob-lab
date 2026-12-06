@@ -364,5 +364,41 @@ console.log('Two-person safe, geared');
         `A let go while B dials: A is dragged off its number, start again (was ${was}, now ${r2.pr.ps.sp}, A at ${(r2d(r2.mA.theta) / sp).toFixed(1)})`);
 }
 
+// ---- 5 Dec (psionic001, linked shaft 6:1 at an 82 % cap, trip 530: "the faster motor overspeeds"; turning A "it seems
+// to want to jump itself ahead, rather than being like a true gearbox")
+console.log('Linked shaft 6:1, gear top speed and who leads');
+{
+  const P = { kind: 0, ratio: 6, reverse: 0, stiff: 18, slip: 19 };
+  for (const rpm of [60, 90, 120]) {          // a hand spins B faster than the gear can take A
+    const r = rig(P, { cap: 82 }); r.a.tripRpm = r.b.tripRpm = 530;
+    r.run(0.2); r.turn(r.mB, 5, 0.1); r.run(0.3);
+    let maxA = 0; const from = r.mB.theta; r.mB.hand.held = true;
+    r.run(2, x => { r.mB.hand.target = from + d2r(rpm * 6) * x; r.mB.hand.targetW = d2r(rpm * 6); maxA = Math.max(maxA, Math.abs(toRpm(r.mA.w))); });
+    check(r.a.state === 'active' && maxA < 0.8 * 530, `hand spins B at ${rpm} rpm (A would need ${rpm * 6}): A tops out at ${maxA.toFixed(0)} rpm, no trip (${r.a.state} ${r.a.stopReason})`);
+  }
+  for (const rpm of [60, 300]) {              // a hand on A: A never drives itself ahead of the hand
+    const r = rig(P, { cap: 82 }); r.a.tripRpm = r.b.tripRpm = 530;
+    r.run(0.2); r.turn(r.mA, 5, 0.1); r.run(0.3);
+    const from = r.mA.theta, W = d2r(rpm * 6); r.mA.hand.held = true; let ahead = 0, n = 0, sum = 0;
+    r.run(2, x => { r.mA.hand.targetW = Math.min(1, x / 0.3) * W; r.mA.hand.target = from + W * (x < 0.3 ? x * x / 0.6 : x - 0.15);
+      if (x > 0.5) { n++; sum += r.mA.hand.torque; if (r.mA.hand.torque < -0.02) ahead++; } });
+    check(ahead === 0 && sum / n > 0, `hand turns A at ${rpm} rpm: the hand always drives A (mean ${(sum / n).toFixed(3)} N.m, A ahead ${ahead} ms)`);
+  }
+}
+
+// ---- 5 Dec (psionic001: "the robot's wall should be solid on both ends. Currently I can turn anticlock and make the robot
+// end drive through the red zone"): the 50 deg block is solid from either side
+console.log('Remote surgery, wall solid from both sides');
+for (const dir of [1, -1]) {
+  const r = rig({ kind: 3, stiff: 60, delay: 0, obst: 0, wall: 45 }, { cap: 50 });
+  r.run(0.2); r.turn(r.mA, 3, 0.1); r.run(0.3);
+  let lo = 1e9, hi = -1e9;
+  const from = r.mA.theta; r.mA.hand.held = true;
+  r.run(3, x => { r.mA.hand.target = from + dir * d2r(400) * Math.min(1, x / 2); const b = r2d(r.mB.theta); lo = Math.min(lo, b); hi = Math.max(hi, b); });
+  const ok = dir > 0 ? hi < 45 + 20 : lo > 45 + 50 - 360 - 20;   // the wall gives ~16 deg under a hand pulling through the link
+  check(ok && r.a.state === 'active', `hand on A turns ${dir > 0 ? 'clockwise' : 'anticlockwise'} 400 deg: robot stays out of the wall ` +
+    `(B ${lo.toFixed(0)}..${hi.toFixed(0)} deg, wall 45..95 = -265 deg) ${r.a.state} cuts ${r.log.cuts}`);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASS');
 process.exit(fails ? 1 : 0);

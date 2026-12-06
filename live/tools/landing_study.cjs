@@ -39,7 +39,8 @@ for (const [from, wind] of [['flywheel', 5 * 360 + 130], ['nonnewt', -(4 * 360 +
     if (id === from) continue;
     const o = land(from, wind, [id]);
     // never whole turns back; the speed stays at hand speeds (Flywheel/Drone/Radio may drift, still under 185 deg)
-    check(o.maxMove < 185 && o.maxW < 38,
+    // v0.5.0: the Clock runs by itself, 6 deg a second for the 8 s judged, after at most a half-turn catch-up
+    check(o.maxMove < 185 + (id === 'clock' ? 6 * 8 + 5 : 0) && o.maxW < 38,
       `${from} ${wind} deg -> ${id}: moves ${o.maxMove.toFixed(0)} deg, return up to ${o.maxW.toFixed(0)} rpm, rests at ${o.rest.toFixed(0)} deg`);
   }
 }

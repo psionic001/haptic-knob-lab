@@ -17,6 +17,7 @@ for (const s of sc) {
       else if (k === 'zero') c.setZero();
       else if (k === 'newNut') c.newNut();
       else if (k === 'lock') c.lockSafe();
+      else if (k === 'clock') c.setClock(v);
       else if (k === 'params') Object.assign(c.params[c.mode], v);
       else if (k === 'speed') c.setSpeedLoop(v, 0.512);
     }

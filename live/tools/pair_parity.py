@@ -52,6 +52,19 @@ S.append(scen({'kind': 3, 'stiff': 60, 'delay': 30, 'obst': 2, 'wall': 40}, 3000
 S.append(scen({'kind': 4, 'nA': 30, 'nB': 70, 'click': 60, 'geared': 1}, 6000,
               lambda t: 2 * min(t, 0.1) * 10 + ramp(0.3, 0.9, 106)(t),
               lambda t: ramp(1.8, 2.6, 252)(t) + 20 * math.sin(3 * t)))
+# v0.6.0 (5 Dec) Games: the screen's feel commands at given ms (springs, walls, drag, detents + clicks, taps, buzz,
+# rumble), on both knobs, while the hands move
+GA = {'k': 2, 'x0': 0.3, 'c': 0.3, 'f': 0.1, 'lo': -0.5, 'hi': 0.9, 'det': 36, 'detA': 0.3, 'detS': 60}
+GB = {'k': 0, 'c': 0.1, 'v0': 2, 'bias': 0.1, 'rum': 0.5, 'rumHz': 80}
+for cap in (15, 50):
+    sc = scen({'kind': 5, 'game': 3}, 4000, lambda t: 2 * min(t, 0.1) * 10 + 80 * math.sin(2.3 * t),
+              lambda t: 2 * min(t, 0.1) * 10 + 120 * math.sin(1.1 * t), cap=cap)
+    sc['games'] = [[0, {'reset': True, 'A': GA, 'B': GB}], [700, {'A': {'tap': 1, 'tapA': 0.8, 'tapS': 90, 'tapD': -1}}],
+                   [900, {'B': {'bz': 1, 'bzA': 0.2, 'bzHz': 70, 'bzMs': 300}}], [1500, {'A': {'x0': -0.2, 'k': 30}}],
+                   [2100, {'A': {'tap': 2}, 'B': {'tap': 5, 'tapA': 1, 'tapS': 20}}], [2600, {'B': {'lo': None, 'hi': 0.2, 'wk': 0.5}}],
+                   [3000, {'A': {'k': 'bad', 'x0': float('nan') if False else 1e9, 'det': 0}, 'B': {'rum': 0}}],
+                   [3500, {'reset': True}]]
+    S.append(sc)
 with open(os.path.join(HERE, 'pair_parity.json'), 'w') as f:
     json.dump(S, f)
 
@@ -69,8 +82,10 @@ for k, s in enumerate(S):
     a.capPct = s['cap']
     pr = hk.Pair(a, b)
     worst = 0
+    gm = dict((g[0], g[1]) for g in s.get('games', []))
     for i, (ca, cb) in enumerate(zip(s['cA'], s['cB'])):
         if i == s['enableAt']: a.enable()
+        if i in gm: pr.set_game(gm[i])
         ua, ub = pr.tick(ca, cb)
         ja, jb = js[k]['res'][i]
         worst = max(worst, abs(ua - ja), abs(ub - jb))

@@ -3,6 +3,121 @@
 All dates 2026. "Bench" means tested on the real servo; "simulator" means the simulator, mock and fake drive only.
 [DEVELOPMENT.md](DEVELOPMENT.md) explains how each fix was found and checked.
 
+## v0.6.3 (6 Dec; simulator only, psionic001's batch 4 plus a Moon Lander fix)
+- **Moon Lander: the landing pad is easy to see.** The pad is a bright deck on the crater floor, with green edge
+  lights that blink. A bobbing PAD marker above it stays readable at any zoom, and when the pad is out of view an
+  arrow at the screen edge shows its direction and distance.
+- **Moon Lander: the camera always shows the lander AND the whole pad**, from the wide shot at the start down to
+  full zoom at touchdown (it frames a box holding both). When the lander is small on screen, pale blue corner
+  brackets mark it.
+- **New landscape / New wire shape / New road / New canyon fixed.** The restart flag was never cleared, so the game
+  rebuilt itself every frame until New game was pressed. Now one press starts one clean game, and the number
+  slider shows the new value.
+- **Road Steer: the pedal knob tells you where centre is.** A lighter centring spring ("Pedal spring", default
+  45 %, at most the old strength), a soft notch at centre, and a click each time it crosses centre ("Pedal centre
+  click"; it must go 3 deg past centre to click again). Anticlockwise = brake, clockwise = accelerate.
+  games_study also runs the pedal at its extremes: ALL PASS, fastest 357 rpm (a released pedal at full spring).
+- **Handheld LCD games (new).** Three original two-button games in a pale LCD look, with dark segment sprites, faint
+  ghost segments, a 7-segment score, three-strike misses, beeps (Beeps: On/Off), and steps that speed up as you
+  score. **The knobs are buttons:** each knob sits on a light spring. A short twist either way past 12° is one press,
+  and you feel a click. The knob springs back and must return within 5° before it presses again. Knob A is LEFT,
+  knob B is RIGHT, and Knob roles / direction work as in every game. The shared code is in games/_lcd.js.
+  - **Sky Drop Rescue (game 15):** row the rescue boat between three spots to catch parachutists drifting down three
+    lanes of different lengths.
+  - **Plank Walk (game 16):** slide your plank under walkers as they step over four gaps in a footpath.
+  - **Ball Basket (game 17):** catch balls from four chutes. The basket holds five, and the points only count when you
+    empty it into a bin at either edge. A ball landing in a full basket overflows.
+- games_study now loads helper files (names starting with _) first. All three games are in its ranges.
+- **Checks:** games_study ALL PASS, JS/Python parity 54/54 (only the game name list in engine.js changed), pair parity
+  ALL MATCH. A headless autopilot plays each new game for 5 minutes, which shows they are winnable. Each game was
+  opened in the preview with no console errors. Not tried on the knobs.
+
+## v0.6.2 (6 Dec; simulator only, psionic001's batch 3 game requests)
+- **Moon Lander:** smooth, realistic lunar ground in place of the straight-line polygon. It is built from gentle
+  rolling regolith at four scales, small craters with bowl floors and raised rims, scattered rocks, soft crater
+  shadows, horizon hills and the Earth. The landing pad sits on the flat floor of a small shallow crater, with a rim
+  on each side. Ground contact now uses the three footpads (tilt included), not the body centre.
+- **Moon Lander: the throttle always starts at 0 %.** It is measured from where knob A sits when each game starts
+  (new game, new landscape, swap or reverse). The idle and full stops move with it, so the engine is off until you
+  turn it up.
+- **Bow and Arrow, in 3-D.** A perspective archery range seen from over the archer's shoulder. Knob A (left) raises
+  and lowers the bow, so the arrow flies a real arc. Knob B (right) draws. The string is straight at rest, the limbs
+  bend as you draw, and the sight shows where the arrow points. The target sits higher on the screen, in front of a
+  grassy mound. Its distance changes with every arrow (15-35 m, or fixed at 25 m), and stuck arrows stay in it.
+- **Road Steer: a 3-D driver's view.** The road ahead is drawn in perspective, with kerbs, streaming grass, horizon
+  hills that swing round as you turn, the bonnet, and a steering wheel that turns with knob A.
+- **Camera Wheels: Target option.** Choose a 3-D aircraft, a 3-D UFO (chasing rim lights) or a flapping bird. Each
+  is a small shaded 3-D model that banks, pitches and turns towards or away from the camera as it flies.
+- **Fishing Reel: the fish is now an animated marlin.** It has a swimming wave, bill, sail, sickle tail and pale
+  bars. It faces the way it is going, and it sometimes leaps clear of the water, with splashes, at the end of a big
+  run.
+- **Crane Drop: Machine option, Delivery drone.** The drone follows knob A with a little lag and tilts into the move,
+  with spinning props and a parcel on a winch tether. The knob labels change to match (games can now name their
+  knobs from their settings: `knobsFor` in games/core.js).
+- **New game: Canyon Jump (game 14).** A side view. Knob A is the accelerator and knob B the brake, both springing
+  back like pedals. Drive off the kicker ramp, fly the canyon, land on the far ramp and stop in the green box. The car
+  squats nose-up under power and dives nose-down under braking, with brake lights. A random head- or tailwind is
+  shown in km/h with an arrow. You feel engine rumble, a tap at the lip, a thump on landing, and ABS pulses when you
+  stamp on the brake.
+- **Lock Pick:** no "binding scratch" at the pick's bottom stop. Detents plus friction against the wall gave an
+  intermittent oscillation cut-out (100 % cap, light grip, about 1 run in 6 in the games study).
+- **Checks:** games_study ALL PASS, with Canyon Jump and the drone added. JS/Python parity 54/54, pair parity all
+  match. Every game was opened in the preview with no console errors. Not tried on the knobs.
+
+## v0.6.1 (in progress, 6 Dec; simulator only, after psionic001's first look at the games)
+- **Every game: Knob roles (As shown / Swapped) and Knob A / Knob B direction (Normal / Reversed)**, for left- and
+  right-handed players. Done once in games/core.js: a game only sees its own knob A and B, and its feel (walls,
+  springs, push, taps) is turned round to match the physical knobs before it is sent.
+- **Sketch Pad:** a knob turned on past the frame now slips like a clutch 8° into the wall, so turning back moves
+  the stylus straight away (before, you had to un-turn every extra turn). Frame wall softened to 0.5 (0.8 rang with
+  the slip at 50-100 % cap in the games study).
+- **Buzz Wire:** turning knob B clockwise now turns the loop clockwise; the handle drawing is removed.
+- **Moon Lander:** new Engine power slider, 50-100 % (50 % = the old engine, 100 % = twice the thrust).
+- **Balance Pole:** new Weight on top of the pole slider (0-5 kg on a 1 kg pole), with the real physics.
+- **Beat Keeper removed** (moved to attic/).
+- **New single-knob modes** (psionic001's ideas, 6 Dec), both engines, parity-checked:
+  - **Push Latch**: a push-to-open cupboard catch. Clockwise pushes the door in; bottom it out and let go: closed
+    pops open, open springs back a little and latches. Gentle ejector spring (fades with outward speed, at least
+    ~0.06 N.m so a 5 % cap still pops it), a catch click, re-arms only once the door has settled 0.12 s.
+  - **Soft-Close Drawer**: the Flywheel's virtual body as a drawer on runners. Shove it shut and it rolls; in the
+    soft-close zone a one-way damper (on the drawer and on the knob) catches it and a light spring draws it shut at
+    ~10 rpm; clunk on the fully-open stop. A shoved drawer keeps rolling (the Chocolate Wheel's hand rule).
+- **Lock Pick rebuilt**: key pin + driver pin per chamber, random lengths, plain and spool drivers (false set, then
+  counter-rotation: ease the tension to set it), a shear line, 3-7 chambers, View: Show pins / Lock only / Eyes closed.
+- **Moon Lander**: drawn as the Apollo Lunar Module to scale, zooms in to ~28 m near the ground, and the exhaust
+  blows lunar dust out sideways below ~25 m.
+- New study `live/tools/latch_drawer_study.cjs` (ALL PASS). Known, as End Stops: a drawer let go 70° past its open
+  stop springs back at up to ~350 rpm (under the 400 rpm trip).
+- games_study: loads only `*.js` game files (it was also loading `.bak` backups over the real games), and runs the
+  new settings at their extremes plus a Sketch knob wound past the frame. ALL PASS at 15/50/100 % cap.
+
+## v0.6.0 (in progress, 5 Dec overnight; simulator and fake drives only, nothing felt on the bench yet)
+- **New menu group: Games** (psionic001, 5 Dec), 14 two-knob games. Each game runs on the screen and tells the
+  1 kHz loop what each knob should feel (springs, walls, drag, clicks, taps, buzz, rumble); every safety rule of the
+  Two knob demo still applies. Sketch Pad, Buzz Wire (Auto and Drive), Camera Wheels, Marble Maze (3-D, three.js),
+  Bow and Arrow, Paddle Ball, Moon Lander, Lock Pick, Catapult, and five new ones: Balance Pole, Fishing Reel,
+  Crane Drop, Road Steer, Beat Keeper. Each has its own sliders, New game, and a short how-to.
+- **Menu groups fold on click**, also the group you are in.
+- **Chocolate Wheel flap** is a one-sided rubber blade: it only pushes back, never pulls the pins in, never
+  stretches, and flips the right way when a pin bounces back against it.
+- **Notches click sharply again**: a click's own kick no longer counts towards the oscillation cut when the knob
+  keeps turning the same way.
+- Game feel limits found by the new closed-loop study: game drag is never steeper than the loop can damp, detents
+  never make a spring stiffer than K_STABLE, and rumble never shakes a free knob past ~10 rpm.
+- New checks: `live/tools/games_study.cjs` (every game, closed loop, 15/50/100 % cap, three grips),
+  `live/tools/fake_games_e2e.py` (games through the real worker and two fake drives); pair parity covers games.
+- The live server says .js files are JavaScript (some Windows PCs get that wrong, and the 3-D maze needs it).
+
+## v0.5.0 (in progress, 5 Dec; simulator and fake drive only)
+- **New menu group: Responsive.** Modes that move the knob by themselves, to time or outside data
+  (psionic001, 5 Dec). Like every mode they start only after your first touch, and a hand can always hold them.
+- **Clock**: the knob is a second hand on the PC's time, one turn a minute. Ticking (6 degrees a second with a tick
+  you feel, like a quartz clock) or Smooth sweep. Hold it and you feel it push; let go and it catches up the short
+  way at no more than 30 rpm. Simulator: keeps time to within 1 degree from 5 % to 50 % cap.
+- **Metronome**: the knob swings side to side in time (30 to 200 bpm) and ticks at the end of each swing, harder on
+  the first beat of the bar. The arm never swings faster than 60 rpm, so at fast tempos the swing gets smaller.
+- New check: `live/tools/responsive_study.cjs`; parity scenarios cover both modes.
+
 ## v0.4.0 (2 Dec; simulator and fake drives)
 - **ENABLE no longer unwinds a knob wound while switched off** (3 Dec, bench: Spring wound before ENABLE "unwinds
   violently"). ENABLE now lands on the mode exactly like a mode change: whole turns dropped, then a 30 rpm return

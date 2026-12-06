@@ -21,7 +21,7 @@ def trajectory(n_ms):
 def scenarios():
     modes = ['free', 'setpos', 'drag', 'nonnewt', 'spring', 'pid', 'notch', 'switch',
              'endstop', 'magnet', 'ratchet', 'texture', 'flywheel',
-             'drone', 'menu', 'radio', 'bungee', 'backlash', 'safe']
+             'drone', 'menu', 'radio', 'bungee', 'backlash', 'safe', 'clock', 'metro', 'choc', 'latch', 'drawer']
     sc = []
     counts = trajectory(6000)
     for m in modes:
@@ -40,6 +40,17 @@ def scenarios():
             if m == 'safe':
                 cmds.append([0, 'params', {'n1': 10, 'n2': 4, 'n3': 30}])
                 cmds.append([4800, 'lock'])
+            if m == 'clock':                              # v0.5.0: ticks every second, 59.7 s in at the start
+                cmds.append([0, 'clock', 59.7])
+                cmds.append([0, 'params', {'style': 0, 'click': 100, 'power': 50} if cap == 50 else {'style': 1}])
+            if m == 'metro':
+                cmds.append([0, 'params', {'bpm': 200, 'swing': 45, 'beats': 3, 'click': 100, 'strength': 100} if cap == 50 else {}])
+            if m == 'choc':                               # 5 Dec Chocolate Wheel: flipper, rubber, slap
+                cmds.append([0, 'params', {'fric': 0, 'flip': 100, 'rubber': 30, 'click': 100, 'n': 12} if cap == 50 else {}])
+            if m == 'latch':                              # 6 Dec Push Latch: short travel so the trajectory toggles it
+                cmds.append([0, 'params', {'push': 6, 'out': 40, 'spring': 100, 'click': 100} if cap == 50 else {}])
+            if m == 'drawer':                             # 6 Dec Soft-Close Drawer: both stops and the damper in reach
+                cmds.append([0, 'params', {'travel': 90, 'zone': 60, 'soft': 100, 'fric': 0, 'mass': 1} if cap == 50 else {}])
             if m in ('drag', 'flywheel'):
                 cmds.append([0, 'params', {'amount': 200, 'grip': 60} if m == 'drag' else {'fric': 0}])
             sc.append({'name': f'{m}-cap{cap}-sing{int(sing)}', 'counts': counts, 'cmds': cmds})

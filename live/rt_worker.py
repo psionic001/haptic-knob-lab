@@ -323,9 +323,15 @@ class Worker:
     def blackbox(self, why):
         if self.stage in ('listen', 'feel', 'feel-wait', 'back-wait') and time.perf_counter() - self.last_blackbox > 2:
             self.last_blackbox = time.perf_counter()
-            name = self.rec_save(3, 'blackbox')
-            if name:
-                self.event('Saved the last 3 s to recordings\\%s' % name)
+            # 5 Dec: saved at the end of the cycle (rec_tick), so the row of the cycle that tripped is in it
+            # too (the 21:43 overspeed trip's own reading was missing)
+            self.bb_due = True
+
+    def blackbox_save(self):
+        self.bb_due = False
+        name = self.rec_save(3, 'blackbox')
+        if name:
+            self.event('Saved the last 3 s to recordings\\%s' % name)
 
     def stop_all(self, reason):
         """Zero torque, Controller stopped, power stage off."""
@@ -552,6 +558,7 @@ class Worker:
                 self.event('The Two knob demo needs two drives: Disconnect, tick "Two knob demo", connect again.', 'warn')
                 return
             ctl.set_mode(mid)
+            self.sync_clock(ctl)
             if ctl.spinBlock:
                 self.event(ctl.notice, 'warn')
         elif c == 'zero':
@@ -559,6 +566,10 @@ class Worker:
                 self.pairc.set_zero()                  # v0.4.0: also locks both again after 'pairFree'
             else:
                 ctl.set_zero()
+        elif c == 'game':
+            # v0.6.0 Games: the screen's game sets each knob's feel (springs, walls, taps...); hk_engine clamps it
+            if self.pairc is not None:
+                self.pairc.set_game(m)
         elif c == 'pairFree':
             # v0.4.0 ZERO BOTH, first press (psionic001, 2 Dec): no torque on either knob while both are set by hand
             if self.pairc is not None:
@@ -617,7 +628,14 @@ class Worker:
         elif c == 'quit':
             self.quit = True
 
+    @staticmethod
+    def sync_clock(ctl):
+        """v0.5.0 Clock / Metronome: line the controller's time up with the PC clock (seconds of the day)"""
+        if hasattr(ctl, 'set_clock'):
+            ctl.set_clock(time.time() % 86400)
+
     def cmd_enable(self):
+        self.sync_clock(self.ctl)
         if self.stage == 'listen':
             self.ctl.enable()
             self.event('ENABLE (shadow): the Controller runs, the drive receives nothing.')
@@ -1205,8 +1223,13 @@ class Worker:
                 self.stop_all('%sEncoder jump of %d counts in one cycle' % (name, step))
             # After lost frames this position is (missed+1) cycles newer than the last one the Controller
             # saw. Spread the step so the speed reading doesn't jump (18 Nov: one lost frame gave a kick).
-            if missed and c.prevTheta is not None and not jump and not stalled:
-                c.prevTheta = th_now - (th_now - c.prevTheta) / (missed + 1)
+            # 5 Dec: the same for a PC cycle that ran late (a gap of ~2 ms with no lost frame): the drive has
+            # sampled the shaft twice since, so the step covers two cycles. Suspected cause of the 21:43 overspeed
+            # trip at '695 rpm' (365 rpm 2 ms before, 0.2 N.m commanded: 330 rpm in 2 ms would need ~7 N.m).
+            late = max(0, int(round(gap / PERIOD_NS)) - 1) if gap is not None else 0
+            spread = max(missed, late)
+            if spread and c.prevTheta is not None and not jump and not stalled:
+                c.prevTheta = th_now - (th_now - c.prevTheta) / (spread + 1)
             # Faults
             if d['fault'] or dv.ds == 'Fault':
                 if not dv.fault:
@@ -1363,6 +1386,7 @@ class Worker:
         elif stage == 'feel' and self.drive_target == 'on':
             if self.want_ctl_enable and all(x == 'Operation enabled' for x in ds_all):
                 self.want_ctl_enable = False
+                self.sync_clock(ctl)
                 ctl.enable()                       # the Pair enables knob B with it
                 self.event('Drive%s enabled. Turn %s by hand to start.'
                            % (('s', 'either knob') if self.pairs else ('', 'the knob')))
@@ -1430,6 +1454,8 @@ class Worker:
         self.rec_tick()
 
     def rec_tick(self):
+        if getattr(self, 'bb_due', False):
+            self.blackbox_save()
         if self.rec_until is not None and time.perf_counter() >= self.rec_until:
             self.rec_until = None
             name = self.rec_save(self.rec_meta['seconds'], self.rec_meta['label'])

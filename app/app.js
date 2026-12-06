@@ -22,11 +22,16 @@ function setFold(btn, open) {
   const bridge = { active: () => false, drive: () => false, send: () => {}, frame: null,
                    label: null, statusOverride: null, hint: null };
   const STORE = 'haptic-knob-lab-v1';
+  // v0.6.0 Games (psionic001, 5 Dec): app/games/*.js fill these in (the game list, drawing, settings panel)
+  const GAME = { items: [], draw: null, panel: null, desc: () => '', knobCentre: null, onSelect: null };
+  const isGame = () => ctl.mode === 'pair' && ctl.params.pair.kind === 5;
 
   const COL = { teal: '#2dd4bf', violet: '#a78bfa', amber: '#f59e0b', red: '#ef4444', green: '#22c55e',
                 blue: '#60a5fa', dim: '#8b98b8', line: '#22304f', text: '#e6ecf8' };
 
   const ICONS = {
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/><path d="M12 3v1.5M21 12h-1.5M12 21v-1.5M3 12h1.5"/>',
+    metro: '<path d="M8 3h8l3.5 18h-15z"/><path d="M12 17l4-11"/><circle cx="14.6" cy="9.8" r="1.4"/><path d="M6 17h12"/>',
     free: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8"/><path d="M20 12l-2-3M20 12l2-3"/>',
     setpos: '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.5"/>',
     drag: '<path d="M3 8c3-2 6 2 9 0s6-2 9 0M3 13c3-2 6 2 9 0s6-2 9 0M3 18c3-2 6 2 9 0s6-2 9 0"/>',
@@ -39,12 +44,15 @@ function setFold(btn, open) {
     ratchet: '<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><circle cx="12" cy="12" r="3.5"/>',
     magnet: '<path d="M5 4v8a7 7 0 0 0 14 0V4"/><path d="M5 8h4M15 8h4M9 4v8a3 3 0 0 0 6 0V4"/>',
     texture: '<circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="7" r="1.6"/><circle cx="18" cy="5" r="1"/><circle cx="7" cy="12" r="1.6"/><circle cx="13" cy="13" r="1"/><circle cx="18" cy="11" r="1.6"/><circle cx="5" cy="18" r="1"/><circle cx="11" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.2"/>',
+    choc: '<circle cx="12" cy="13" r="8"/><path d="M12 13V5M12 13l6.9 4M12 13l-6.9 4"/><path d="M10.5 1.5h3L12 5z"/>',
     flywheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M12 3v7M12 14v7M3 12h7M14 12h7"/>',
     // 3 Dec: icons for the six modes that had none
     drone: '<rect x="10" y="10" width="4" height="4" rx="1"/><path d="M10 10L7 7M14 10l3-3M10 14l-3 3M14 14l3 3"/><circle cx="5.5" cy="5.5" r="2.5"/><circle cx="18.5" cy="5.5" r="2.5"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
     menu: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3 9.5l4 2.5-4 2.5z"/>',
     radio: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M7 8l10-5"/><circle cx="15.5" cy="14" r="3"/><path d="M6.5 12h3.5M6.5 14.5h3.5M6.5 17h3.5"/>',
     bungee: '<path d="M3 4v16M21 4v16"/><path d="M3 9c3 9 15 9 18 0"/>',
+    latch: '<rect x="3" y="3" width="11" height="18" rx="1"/><path d="M14 9h3l2 3-2 3h-3"/><circle cx="11" cy="12" r="1"/>',
+    drawer: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 12h18M10 8.5h4M10 15.5h4"/>',
     backlash: '<path d="M15.1 14.5 L16.5 15.2 L16.2 16.7 L14.6 16.7 L14.0 17.8 L14.8 19.1 L13.6 20.2 L12.4 19.3 L11.2 19.8 L11.0 21.3 L9.5 21.5 L9.0 20.1 L7.8 19.8 L6.7 20.9 L5.4 20.2 L5.8 18.7 L5.0 17.8 L3.5 18.1 L2.8 16.7 L4.0 15.7 L3.9 14.5 L2.5 13.8 L2.8 12.3 L4.4 12.3 L5.0 11.2 L4.2 9.9 L5.4 8.8 L6.6 9.7 L7.8 9.2 L8.0 7.7 L9.5 7.5 L10.0 8.9 L11.2 9.2 L12.3 8.1 L13.6 8.8 L13.2 10.3 L14.0 11.2 L15.5 10.9 L16.2 12.3 L15.0 13.3z"/><circle cx="9.5" cy="14.5" r="1.6"/><path d="M19.7 7.9 L19.0 9.0 L17.7 8.5 L17.9 7.2 L17.2 6.4 L15.9 6.5 L15.4 5.1 L16.6 4.5 L16.8 3.5 L15.9 2.5 L16.7 1.3 L17.9 1.8 L18.8 1.3 L19.0 0.0 L20.4 -0.1 L20.7 1.2"/>',
     safe: '<rect x="3" y="3" width="18" height="16" rx="2"/><circle cx="12" cy="11" r="4"/><path d="M12 7v1.5M12 11l2.2-1.5"/><path d="M6 19v2M18 19v2"/>',
     pair1: '<circle cx="6" cy="6" r="2.5"/><path d="M6 8.5V20M6 15h2.5M6 18h2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M18 8.5V20M18 15h-2.5M18 18h-2.5"/>',
@@ -136,13 +144,16 @@ function setFold(btn, open) {
     { kind: 4, name: 'Two-person safe', sub: 'Two dials, one lock' }];
   const pairItemName = k => (PAIR_ITEMS.find(x => x.kind === k) || PAIR_ITEMS[0]).name;
   const groups = {};
+  let groupsTouched = false;     // once the user opens/closes a group, mode changes never re-open one
   function makeGroup(key, title) {
     const head = document.createElement('button');
     head.className = 'mode-group'; head.dataset.group = key;
     head.innerHTML = `<span class="chev">▸</span><b>${title}</b>`;
     const body = document.createElement('div');
     body.className = 'mode-group-body';
-    head.onclick = () => openGroup(key);          // opens this group and closes the other
+    // 5 Dec (psionic001: "Make the parent menus ... all collapsible too even when on that parent category"): a click on
+    // the open group closes it; a click on a closed one opens it and closes the others
+    head.onclick = () => { groupsTouched = true; openGroup(groups[key].open ? null : key); };
     modeList.appendChild(head); modeList.appendChild(body);
     groups[key] = { head, body, open: false };
     return body;
@@ -165,11 +176,31 @@ function setFold(btn, open) {
     host.appendChild(b);
   };
   const oneBody = makeGroup('one', 'One knob demo'), twoBody = makeGroup('two', 'Two knob demo');
-  MODES.filter(m => m.id !== 'pair').forEach((m, i) => modeButton(oneBody, m.id, m.name, m.sub, i + 1, () => selectMode(m.id)));
+  const respBody = makeGroup('resp', 'Responsive');   // v0.5.0 (psionic001, 5 Dec): the knob moves to outside data
+  MODES.filter(m => m.id !== 'pair' && m.group !== 'resp').forEach((m, i) => modeButton(oneBody, m.id, m.name, m.sub, i + 1, () => selectMode(m.id)));
+  MODES.filter(m => m.group === 'resp').forEach((m, i) => modeButton(respBody, m.id, m.name, m.sub, i + 1, () => selectMode(m.id)));
   PAIR_ITEMS.forEach((it, i) => modeButton(twoBody, 'pair', it.name, it.sub, i + 1, () => {
     ctl.params.pair.kind = it.kind;
     if (ctl.mode === 'pair') { renderModePanel(); save(); } else selectMode('pair');
   }, it.kind, it.kind ? 'pair' + it.kind : 'pair'));
+
+  // v0.6.0 Games (psionic001, 5 Dec): its own group, filled in by app/games/core.js (GAME.items)
+  const gamesBody = makeGroup('games', 'Games');
+  function selectGame(i) {
+    ctl.params.pair.kind = 5; ctl.params.pair.game = i;
+    if (GAME.onSelect) GAME.onSelect(i);
+    if (ctl.mode === 'pair') { renderModePanel(); save(); } else selectMode('pair');
+  }
+  function buildGamesMenu() {
+    gamesBody.innerHTML = '';
+    GAME.items.forEach((it, i) => modeButton(gamesBody, 'pair', it.name, it.sub, i + 1, () => selectGame(it.idx), 'g' + it.idx,
+      ICONS['game' + it.idx] ? 'game' + it.idx : 'pair'));
+    renderModePanel();
+  }
+
+  // v0.5.0 Clock / Metronome: the simulator's time lined up with the PC clock (seconds of the day)
+  const daySec = () => (Date.now() / 1000) % 86400;
+  function syncClock() { ctl.setClock(daySec()); }
 
   function selectMode(id) {
     // v0.4.0: a live session is either one drive or the Two knob demo's two drives
@@ -182,6 +213,7 @@ function setFold(btn, open) {
       flash('Two drives connected: this mode runs on knob A; knob B has no torque');
     if (id !== 'pair' && ctl.mode === 'pair') { ctl2.stop(); sim2.hand.held = false; }
     ctl.setMode(id);
+    syncClock();
     bridge.send({ cmd: 'mode', mode: id });
     history.length = 0;
     renderModePanel();
@@ -191,20 +223,24 @@ function setFold(btn, open) {
   function renderModePanel() {
     const m = MODE_BY_ID[ctl.mode];
     const kindNow = ctl.params.pair.kind;
+    const game = isGame(), gi = ctl.params.pair.game;
+    const key = m.id !== 'pair' ? undefined : game ? 'g' + gi : String(kindNow);
     modeList.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.id === m.id
-      && (b.dataset.kind === undefined || +b.dataset.kind === kindNow)));
-    if (!groups.one.open && !groups.two.open) openGroup(m.id === 'pair' ? 'two' : 'one');
-    $('modeIcon').innerHTML = svg(m.id === 'pair' && ctl.params.pair.kind ? 'pair' + ctl.params.pair.kind : m.id);
-    $('modeName').textContent = m.id === 'pair' ? 'Two knob demo · ' + pairItemName(kindNow) : m.name;
-    $('modeDesc').textContent = m.desc;
+      && (b.dataset.kind === undefined || b.dataset.kind === key)));
+    if (!groupsTouched && !Object.values(groups).some(g => g.open))
+      openGroup(m.id === 'pair' ? (game ? 'games' : 'two') : m.group === 'resp' ? 'resp' : 'one');
+    $('modeIcon').innerHTML = svg(game ? (ICONS['game' + gi] ? 'game' + gi : 'pair') : m.id === 'pair' && ctl.params.pair.kind ? 'pair' + ctl.params.pair.kind : m.id);
+    $('modeName').textContent = game ? 'Games · ' + (HK.GAME_NAMES[gi] || '') : m.id === 'pair' ? 'Two knob demo · ' + pairItemName(kindNow) : m.name;
+    $('modeDesc').textContent = game ? GAME.desc(gi) : m.desc;
     const host = $('modeParams'); host.innerHTML = '';
     const pv = ctl.params[m.id];
     for (const p of m.params) {
       if (p.for && !p.for.includes(pv.kind)) continue;     // v0.4.0: only the sliders of the chosen demo
-      if (m.id === 'pair' && p.k === 'kind') continue;      // (3 Dec) chosen in the left menu, not here
+      if (m.id === 'pair' && (p.k === 'kind' || p.k === 'game')) continue;   // (3 Dec) chosen in the left menu, not here
       buildParam(host, p, pv, p.k === 'kind' ? () => { save(); renderModePanel(); } : save);
     }
     if (!m.params.length) host.innerHTML = '<div class="note">No settings. Use this to feel the bare motor.</div>';
+    if (game && GAME.panel) GAME.panel(host, gi);          // v0.6.0: the game's own settings and buttons
     const acts = $('modeActions'); acts.innerHTML = '';
     if (m.actions && m.actions.includes('set')) {
       const b = document.createElement('button'); b.className = 'btn btn-set';
@@ -241,7 +277,9 @@ function setFold(btn, open) {
       b.onclick = () => lockSafeNow();
       acts.appendChild(b);
     }
-    $('singNA').hidden = SING_MODES.has(m.id);
+    // 5 Dec (psionic001: "sing should only appear for the modes it's available for"): the card is hidden elsewhere
+    document.querySelector('.sing-card').style.display = SING_MODES.has(m.id) ? '' : 'none';
+    $('singNA').hidden = !(SING_MODES.has(m.id) && ctl.spd && C.SPEED_MODES.includes(m.id));
     $('limitNote').hidden = !LIMITABLE.has(m.id);
     $('feelTitle').textContent = feelTitle(m.id);
   }
@@ -340,7 +378,7 @@ function setFold(btn, open) {
   $('enableBtn').onclick = () => {
     enClickAt = performance.now();
     if (bridge.oneButton && bridge.oneButton()) return;      // v0.3.2: live, wizard done: one button does it all
-    if (!bridge.active()) ctl.enable(); bridge.send({ cmd: 'enable' });
+    if (!bridge.active()) { syncClock(); ctl.enable(); } bridge.send({ cmd: 'enable' });
   };
   $('stopBtn').onclick = doStop;
   window.addEventListener('keydown', e => {
@@ -396,8 +434,9 @@ function setFold(btn, open) {
   const hand = { down: false, lastA: 0, acc: 0, base: 0, target: 0, prevTarget: 0, w: 0 };
   function mouseAngle(e) {
     const r = dial.getBoundingClientRect();
-    const cxp = ctl.mode === 'pair' ? r.left + r.width * (hand.knob ? 0.73 : 0.27) : r.left + r.width / 2;
-    const dx = e.clientX - cxp, dy = e.clientY - (r.top + r.height / 2);
+    let cxp = ctl.mode === 'pair' ? r.left + r.width * (hand.knob ? 0.73 : 0.27) : r.left + r.width / 2, cyp = r.top + r.height / 2;
+    if (isGame() && GAME.knobCentre) { const k = GAME.knobCentre(hand.knob, r.width, r.height); cxp = r.left + k[0]; cyp = r.top + k[1]; }
+    const dx = e.clientX - cxp, dy = e.clientY - cyp;
     return Math.atan2(dx, -dy);   // clockwise from top
   }
   function lockSafeNow() { ctl.lockSafe(); bridge.send({ cmd: 'lock' }); flash('Safe locked: turn right to the 1st number'); }
@@ -463,8 +502,10 @@ function setFold(btn, open) {
     hand.prevTarget = t1;
     if (!hand.down) { hand.target = hand.prevTarget = hs.theta; }
 
+    // v0.5.0: the simulator can run a little slow; keep the Clock on the PC's time (it catches up gently)
+    if ((ctl.mode === 'clock' || ctl.mode === 'metro') && Math.abs(((ctl.time + ctl.clockOff - daySec()) % 86400 + 86400 + 43200) % 86400 - 43200) > 0.3) syncClock();
     history.push({ t: simTime, ang: r2d(ctl.theta - ctl.zero), T: ctl.out, rpm: toRpm(ctl.w),
-                   wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid),
+                   wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid), tg: r2d(ctl.st.ftgt || 0),
                    angB: two ? r2d(ctl2.theta - ctl2.zero) : 0, TB: two ? ctl2.out : 0 });
     while (history.length && history[0].t < simTime - 8) history.shift();
   }
@@ -495,11 +536,18 @@ function setFold(btn, open) {
   const P = (cx, cy, r, a) => [cx + r * Math.cos(a - Math.PI / 2), cy + r * Math.sin(a - Math.PI / 2)];
   function arc(g, cx, cy, r, a0, a1) { g.beginPath(); g.arc(cx, cy, r, a0 - Math.PI / 2, a1 - Math.PI / 2, a1 < a0); }
 
+  // 5 Dec Chocolate Wheel: the winning sector is the one the flap's tip is in. Hanging straight that's the top
+  // (world angle 0); bent by a peg, the tip lies just past that peg, in the sector the peg is pushing into.
+  function chocWin(va, n) {
+    const S = TAU / n, u = va - S * Math.round(va / S), s = ctl.st.flipS || 0;
+    const x = s ? u + s * 1e-3 : 0;
+    return Math.floor((((x - va) % TAU) + TAU) % TAU / S) % n;
+  }
   // ---------------- Dial ----------------
   function drawDial() {
     const { g, w, h } = fit(dial);
     g.clearRect(0, 0, w, h);
-    if (ctl.mode === 'pair') { drawPair(g, w, h); return; }
+    if (ctl.mode === 'pair') { if (isGame() && GAME.draw) GAME.draw(g, w, h); else drawPair(g, w, h); return; }
     const cx = w / 2, cy = h / 2 - 8, R = Math.min(w, h - 30) / 2 - 14;
     if (R < 60) return;
     const rel = ctl.theta - ctl.zero;
@@ -511,8 +559,21 @@ function setFold(btn, open) {
     g.fillStyle = grd; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
     g.strokeStyle = COL.line; g.lineWidth = 2; g.stroke();
 
+    // v0.5.0 (5 Dec, psionic001): the Clock's dial reads in seconds, 0 at the top, unless 'Degrees' is picked
+    const secDial = mode === 'clock' && !p.units;
+    if (secDial) for (let s = 0; s < 60; s++) {
+      const big = s % 5 === 0, a = d2r(s * 6);
+      const [x1, y1] = P(cx, cy, R - 4, a), [x2, y2] = P(cx, cy, R - (big ? 16 : 9), a);
+      g.strokeStyle = big ? '#5a6a92' : '#2c3a5e'; g.lineWidth = big ? 2 : 1;
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      if (big) {
+        const [tx, ty] = P(cx, cy, R - 30, a);
+        g.fillStyle = '#6b7aa0'; g.font = '600 11px Segoe UI'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(String(s), tx, ty);
+      }
+    }
     // degree scale
-    for (let d = 0; d < 360; d += 5) {
+    if (!secDial) for (let d = 0; d < 360; d += 5) {
       const big = d % 30 === 0, a = d2r(d);
       const [x1, y1] = P(cx, cy, R - 4, a), [x2, y2] = P(cx, cy, R - (big ? 16 : 9), a);
       g.strokeStyle = big ? '#5a6a92' : '#2c3a5e'; g.lineWidth = big ? 2 : 1;
@@ -629,6 +690,46 @@ function setFold(btn, open) {
         g.lineWidth = 6; g.strokeStyle = 'rgba(96,165,250,.8)';
         g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
       }
+    }
+
+    if (mode === 'choc') {                       // 5 Dec: Chocolate Wheel: sectors, pegs and the rubber flipper
+      const va = ctl.st.wvAngle === null || ctl.st.wvAngle === undefined ? rel : ctl.st.wvAngle;
+      const n = Math.max(1, Math.round(p.n)), S = TAU / n, rw = R - 6, Wf = d2r(C.CHOC_FLIP_DEG);
+      const cols = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#ec4899', '#14b8a6', '#eab308'];
+      const win = chocWin(va, n);
+      const still = Math.abs(toRpm(ctl.st.wv || 0)) < 0.5;
+      for (let i = 0; i < n; i++) {
+        const a0 = va + i * S;
+        g.fillStyle = cols[i % cols.length] + (still && i === win ? 'ff' : '99');
+        if (n % cols.length === 1 && i === n - 1) g.fillStyle = cols[1] + (still && i === win ? 'ff' : '99');  // no two alike side by side
+        g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, rw, a0 - Math.PI / 2, a0 + S - Math.PI / 2); g.closePath(); g.fill();
+        const [tx, ty] = P(cx, cy, rw * 0.72, a0 + S / 2);
+        g.fillStyle = '#ffffff'; g.font = `800 ${Math.round(Math.min(20, rw * S * 0.28))}px Segoe UI`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(String(i + 1), tx, ty);
+      }
+      for (let i = 0; i < n; i++) {                // pegs on the rim, between the sectors
+        const [x, y] = P(cx, cy, rw - 7, va + i * S);
+        g.fillStyle = '#e5e7eb'; g.beginPath(); g.arc(x, y, 4, 0, TAU); g.fill();
+      }
+      // the flap (5 Dec): a stiff rubber blade hanging from a post above the rim. It never changes length: a peg
+      // pushing on it swings it aside about the post, the way the peg is going, and bows it a little.
+      const u = va - S * Math.round(va / S), fs = ctl.st.flipS || 0;
+      const [bx, by] = P(cx, cy, R + 12, 0), L = (R + 12) - (rw - 13);
+      let beta = 0;                                             // swing of the blade (rad), + = clockwise
+      if (fs && Math.abs(u) < Wf) {
+        const [pxp] = P(cx, cy, rw - 7, u);                     // the peg it rests on (just past its far side)
+        beta = Math.asin(clamp((pxp + fs * 5 - bx) / L, -0.95, 0.95));
+      }
+      const tx2 = bx + L * Math.sin(beta), ty2 = by + L * Math.cos(beta);
+      const bow = 0.18 * L * Math.sin(beta);                    // rubber: bows against the push, length kept
+      const qx = (bx + tx2) / 2 - bow * Math.cos(beta), qy = (by + ty2) / 2 + bow * Math.sin(beta);
+      g.lineCap = 'round';
+      g.strokeStyle = '#111827'; g.lineWidth = 10;
+      g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(qx, qy, tx2, ty2); g.stroke();
+      g.strokeStyle = '#b91c1c'; g.lineWidth = 6;
+      g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(qx, qy, tx2, ty2); g.stroke();
+      g.fillStyle = '#374151'; g.beginPath(); g.arc(bx, by, 5, 0, TAU); g.fill();   // the post
+      g.lineCap = 'butt';
     }
 
     if (mode === 'menu') {
@@ -880,6 +981,22 @@ function setFold(btn, open) {
       g.fillText(ctl.st.safeOpen ? 'OPEN' : String(safeNumber()).padStart(2, '0'), cx, cy - kr * 0.08);
       g.fillStyle = COL.dim; g.font = `600 ${Math.round(kr * 0.12)}px Segoe UI`;
       g.fillText(ctl.st.safeOpen ? 'click here to lock' : ['1st number', '2nd number', '3rd number'][ctl.st.safeStage || 0], cx, cy + kr * 0.28);
+    } else if (mode === 'choc') {                             // 5 Dec: the winning sector once it stops
+      const va = ctl.st.wvAngle === null || ctl.st.wvAngle === undefined ? rel : ctl.st.wvAngle;
+      const n = Math.max(1, Math.round(p.n)), S = TAU / n, rpm = toRpm(ctl.st.wv || 0);
+      const win = chocWin(va, n);
+      g.fillStyle = 'rgba(10,15,32,.85)'; g.beginPath(); g.arc(cx, cy, kr * 0.62, 0, TAU); g.fill();
+      if (Math.abs(rpm) < 0.5) {
+        g.fillStyle = COL.text; g.font = `800 ${Math.round(kr * 0.42)}px Segoe UI`;
+        g.fillText(String(win + 1), cx, cy - kr * 0.06);
+        g.fillStyle = COL.dim; g.font = `600 ${Math.round(kr * 0.12)}px Segoe UI`;
+        g.fillText('wins', cx, cy + kr * 0.3);
+      } else {
+        g.fillStyle = COL.text; g.font = `800 ${Math.round(kr * 0.26)}px Segoe UI`;
+        g.fillText(Math.abs(rpm).toFixed(0), cx, cy - kr * 0.08);
+        g.fillStyle = COL.dim; g.font = `600 ${Math.round(kr * 0.12)}px Segoe UI`;
+        g.fillText('rpm', cx, cy + kr * 0.2);
+      }
     } else if (mode === 'flywheel') {                         // v0.3.3 (psionic001): the wheel's speed, 2 decimals, in the middle
       const rpm = (ctl.st.wv || 0) * 60 / TAU;
       g.fillStyle = COL.text; g.font = `800 ${Math.round(kr * 0.3)}px Segoe UI`;
@@ -892,6 +1009,19 @@ function setFold(btn, open) {
       g.fillStyle = heatSmooth(cap > 0 ? Math.abs(Tshow) / cap : 0);
       g.font = `700 ${Math.round(kr * 0.14)}px Segoe UI`;
       g.fillText((Math.abs(Tshow) < 0.0005 ? 0 : Tshow).toFixed(3) + ' N·m', cx, cy + kr * 0.46);
+    } else if (mode === 'clock') {                           // v0.5.0 (5 Dec, psionic001): the real time in the middle,
+      const now = new Date(), hh = now.getHours();             // then where the knob (second hand) is
+      const t = `${hh % 12 || 12}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`;
+      g.fillStyle = COL.text; g.font = `700 ${Math.round(kr * 0.22)}px Segoe UI`;
+      g.fillText(t, cx, cy - kr * 0.14);
+      const sec = ((deg / 6) % 60 + 60) % 60;
+      g.fillStyle = COL.dim; g.font = `600 ${Math.round(kr * 0.13)}px Segoe UI`;
+      g.fillText(p.units ? 'knob ' + (deg >= 0 ? '+' : '') + deg.toFixed(1) + '°'
+                         : 'knob at ' + (p.style === 1 ? sec.toFixed(1) : String(Math.round(sec) % 60)) + ' s', cx, cy + kr * 0.14);
+      const Tshow = steady('dialT', ctl.out);
+      g.fillStyle = heatSmooth(cap > 0 ? Math.abs(Tshow) / cap : 0);
+      g.font = `700 ${Math.round(kr * 0.16)}px Segoe UI`;
+      g.fillText((Math.abs(Tshow) < 0.0005 ? 0 : Tshow).toFixed(3) + ' N·m', cx, cy + kr * 0.42);
     } else {
       g.fillStyle = COL.text; g.font = `700 ${Math.round(kr * 0.34)}px Segoe UI`;
       g.fillText((deg >= 0 ? '+' : '') + deg.toFixed(1) + '°', cx, cy - kr * 0.12);
@@ -950,7 +1080,7 @@ function setFold(btn, open) {
         const W = d2r(p.wall), notch = p.obst === 2;
         g.lineWidth = 10; g.lineCap = 'butt';
         g.strokeStyle = notch ? 'rgba(45,212,191,.6)' : p.obst ? 'rgba(245,158,11,.55)' : 'rgba(239,68,68,.75)';
-        if (notch) arc(g, cx, cy, band, W - d2r(6), W + d2r(6)); else arc(g, cx, cy, band, W, W + d2r(50));
+        if (notch) arc(g, cx, cy, band, W - d2r(6), W + d2r(6)); else arc(g, cx, cy, band, W, W + d2r(50));   // = SURG_ZONE_DEG
         g.stroke();
         g.fillStyle = COL.dim; g.font = '600 11px Segoe UI'; g.textAlign = 'center';
         const [lx, ly] = P(cx, cy, band - 20, W + d2r(notch ? 0 : 25));
@@ -1219,7 +1349,7 @@ function setFold(btn, open) {
   // ---------------- Feel panel ----------------
   function feelTitle(id) {
     return ({ spring: 'Angle trace (return to zero)', pid: 'PID trace · angle and P / I / D',
-      flywheel: 'Flywheel · virtual wheel vs shaft', nonnewt: 'Feel curve · resistance vs speed',
+      flywheel: 'Flywheel · virtual wheel vs shaft', choc: 'Chocolate Wheel · wheel vs shaft', nonnewt: 'Feel curve · resistance vs speed',
       drag: 'Feel curve · resistance vs speed', setpos: 'Feel curve · resistance vs speed',
       notch: 'Detent landscape · ball = shaft, ✋ = your hand', switch: 'Detent landscape · ball = shaft, ✋ = your hand',
       endstop: 'Feel curve · torque vs angle', magnet: 'Feel curve · torque vs angle',
@@ -1228,7 +1358,8 @@ function setFold(btn, open) {
       drone: 'Drone trace · body angle, knob and P / I / D', menu: 'Feel curve · torque vs angle',
       radio: 'Feel curve · torque vs angle (stations pull you in)', bungee: 'Feel curve · torque vs angle',
       backlash: 'Feel curve · load resistance vs speed', safe: 'Feel curve · torque vs angle',
-      pair: 'Angle trace · knob A (teal) and knob B (violet)' })[id] || 'Feel';
+      pair: 'Angle trace · knob A (teal) and knob B (violet)',
+      clock: 'Clock · how far the knob is from the right time', metro: 'Metronome · arm (white) and beat (teal)' })[id] || 'Feel';
   }
 
   function axes(g, x0, y0, x1, y1) {
@@ -1266,17 +1397,38 @@ function setFold(btn, open) {
       return;
     }
 
-    if (mode === 'spring' || mode === 'pid' || mode === 'free' || mode === 'flywheel' || mode === 'drone') {
+    if (mode === 'clock' || mode === 'metro') {      // v0.5.0 Responsive
+      const wrapD = x => x - 360 * Math.floor((x + 180) / 360);
+      g.strokeStyle = 'rgba(45,212,191,.5)'; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(x0, ym); g.lineTo(x1, ym); g.stroke(); g.setLineDash([]);
+      if (mode === 'clock') {
+        trace(s => wrapD((s.ang || 0) - (s.tg || 0)), 12, '#ffffff', 2.5);       // 12 deg = 2 s of clock
+        if (p.units) { label(g, '+12° ahead', 2, y0 + 6); label(g, '−12° behind', 2, y1 - 6); }
+        else { label(g, '+2 s ahead', 2, y0 + 6); label(g, '−2 s behind', 2, y1 - 6); }
+        label(g, 'on time', 2, ym, COL.teal);
+        const sec = Math.floor(daySec() % 60);
+        label(g, `second hand: ${sec} s past the minute`, x1, y0 + 8, COL.teal, 'right');
+      } else {
+        const sc = Math.max(10, p.swing * 1.3);
+        trace(s => s.tg || 0, sc, COL.teal, 1.5);
+        trace(s => s.ang, sc, '#ffffff', 2.5);
+        label(g, '+' + Math.round(sc) + '°', 2, y0 + 6); label(g, '−' + Math.round(sc) + '°', 2, y1 - 6);
+        label(g, `${p.bpm} bpm · ${Math.round(p.beats)} beats a bar`, x1, y0 + 8, COL.teal, 'right');
+      }
+      label(g, '8 s', x0, h - 6); label(g, 'now', x1, h - 6, COL.dim, 'right');
+      return;
+    }
+
+    if (mode === 'spring' || mode === 'pid' || mode === 'free' || mode === 'flywheel' || mode === 'choc' || mode === 'drawer' || mode === 'drone') {
       if (mode === 'free') {
         const sc = Math.max(60, ctl.tripRpm);
         trace(s => s.rpm, sc, COL.blue, 2);
         label(g, '+' + sc, 2, y0 + 6); label(g, '−' + sc, 2, y1 - 6); label(g, 'rpm', 2, ym);
-      } else if (mode === 'flywheel') {
+      } else if (mode === 'flywheel' || mode === 'choc' || mode === 'drawer') {
         const sc = Math.max(60, ctl.tripRpm);
         trace(s => s.wv, sc, COL.blue, 3);
         trace(s => s.rpm, sc, COL.teal, 1.5);
         label(g, '+' + sc + ' rpm', 2, y0 + 6); label(g, '−' + sc, 2, y1 - 6);
-        const p2 = ctl.params.flywheel, r = p2.dia / 2000, Jv = 0.5 * p2.mass * r * r;
+        const p2 = ctl.params[mode], r = (p2.dia || 0) / 2000, Jv = mode === 'drawer' ? p2.mass * HK.C.DRAWER_R * HK.C.DRAWER_R : 0.5 * p2.mass * r * r;
         const E = 0.5 * Jv * ctl.st.wv * ctl.st.wv;
         label(g, `wheel ${Math.round(toRpm(ctl.st.wv))} rpm · ${E.toFixed(2)} J · ${(Jv * 1e4).toFixed(1)}×10⁻⁴ kg·m²`, x1, y0 + 8, COL.blue, 'right');
         label(g, 'shaft', x1, y1 - 6, COL.teal, 'right');
@@ -1390,9 +1542,10 @@ function setFold(btn, open) {
       else if (mode === 'menu') span = (Math.round(p.n) - 1) * p.step / 2 + p.step * 1.5;
       else if (mode === 'radio') span = 360 / p.n * 1.5;
       else if (mode === 'bungee') span = p.slack + p.stretch * 1.3 + 5;
+      else if (mode === 'latch') span = (p.out + p.push) / 2 + 12;
       else if (mode === 'safe') span = 3.6 * 4;
       else span = Math.max(4 * p.step, 6);
-      const c0 = (mode === 'endstop' || mode === 'magnet' || mode === 'bungee') ? 0
+      const c0 = mode === 'latch' ? (p.push - p.out) / 2 : (mode === 'endstop' || mode === 'magnet' || mode === 'bungee') ? 0
         : mode === 'menu' ? (Math.round(p.n) - 1) * p.step / 2 : rel;
       const wDir = mode === 'ratchet' ? p.dir : 1;
       const curve = (wv, color, dash) => {
@@ -1474,7 +1627,7 @@ function setFold(btn, open) {
     setSlot('limit', 'amber', 'Loop-rate limit', latch('limit', ctl.limited && act));
     setSlot('gov', 'amber', 'Speed-limited', latch('gov', ctl.governed && act));
     const singing = latch('sing', ctl.sing.on && ctl.singAmp > 0 && act);
-    setSlot('sing', 'violet', ctl.singHz > 0 && singing ? `Singing ${Math.round(ctl.singHz)} Hz` : 'Sing', singing);
+    setSlot('sing', 'violet', ctl.singHz > 0 && singing ? `Sound ${Math.round(ctl.singHz)} Hz` : 'Sound', singing);
     statusDot();
     $('enableBtn').disabled = act || st === 'waiting' || (bridge.enableBlocked ? bridge.enableBlocked() : false);
     // 3 Dec: ENABLE shows it coming online: dark blue, wiped left to right with bright blue
@@ -1513,5 +1666,6 @@ function setFold(btn, open) {
   requestAnimationFrame(frame);
 
   window.HKL = { ctl, sim, ctl2, sim2, pair, hand, history, bridge, settingsPayload, renderModePanel, flash, doStop, setSafety, selectMode, setSafetyOpen,
+                 GAME, ICONS, COL, buildGamesMenu, selectGame, buildParam, save, isGame,
                  getGrip: () => gripObj.grip };   // used by live.js; also handy in the browser console
 })();

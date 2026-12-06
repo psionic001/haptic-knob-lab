@@ -508,6 +508,75 @@
    ]
   },
   {
+   "id": "choc",
+   "name": "Chocolate Wheel",
+   "params": [
+    {
+     "k": "n",
+     "label": "Sectors",
+     "min": 4,
+     "max": 24,
+     "step": 1,
+     "def": 9,
+     "unit": ""
+    },
+    {
+     "k": "mass",
+     "label": "Wheel weight",
+     "min": 0.2,
+     "max": 2,
+     "step": 0.05,
+     "def": 1,
+     "unit": " kg"
+    },
+    {
+     "k": "dia",
+     "label": "Wheel diameter",
+     "min": 100,
+     "max": 400,
+     "step": 10,
+     "def": 300,
+     "unit": " mm"
+    },
+    {
+     "k": "fric",
+     "label": "Friction",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 10,
+     "unit": "%"
+    },
+    {
+     "k": "flip",
+     "label": "Flipper stiffness",
+     "min": 10,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    },
+    {
+     "k": "rubber",
+     "label": "Rubber (gives back)",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    },
+    {
+     "k": "click",
+     "label": "Flipper slap",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    }
+   ]
+  },
+  {
    "id": "menu",
    "name": "Menu List",
    "params": [
@@ -634,6 +703,99 @@
    ]
   },
   {
+   "id": "latch",
+   "name": "Push Latch",
+   "params": [
+    {
+     "k": "out",
+     "label": "Pop-out distance",
+     "min": 20,
+     "max": 180,
+     "step": 5,
+     "def": 60,
+     "unit": "°"
+    },
+    {
+     "k": "push",
+     "label": "Push-in travel past closed",
+     "min": 6,
+     "max": 30,
+     "step": 1,
+     "def": 12,
+     "unit": "°"
+    },
+    {
+     "k": "spring",
+     "label": "Spring",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    },
+    {
+     "k": "click",
+     "label": "Catch click",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 60,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "id": "drawer",
+   "name": "Soft-Close Drawer",
+   "params": [
+    {
+     "k": "mass",
+     "label": "Drawer weight",
+     "min": 0.5,
+     "max": 10,
+     "step": 0.5,
+     "def": 3,
+     "unit": " kg"
+    },
+    {
+     "k": "travel",
+     "label": "Knob turn, closed to fully open",
+     "min": 90,
+     "max": 1080,
+     "step": 10,
+     "def": 720,
+     "unit": "°"
+    },
+    {
+     "k": "zone",
+     "label": "Soft-close zone",
+     "min": 10,
+     "max": 90,
+     "step": 1,
+     "def": 40,
+     "unit": "°"
+    },
+    {
+     "k": "soft",
+     "label": "Soft-close damper",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 70,
+     "unit": "%"
+    },
+    {
+     "k": "fric",
+     "label": "Runner friction",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 15,
+     "unit": "%"
+    }
+   ]
+  },
+  {
    "id": "backlash",
    "name": "Gear Backlash",
    "params": [
@@ -709,6 +871,122 @@
    ]
   },
   {
+   "id": "clock",
+   "name": "Clock",
+   "params": [
+    {
+     "k": "style",
+     "label": "Hand",
+     "type": "choice",
+     "def": 0,
+     "options": [
+      {
+       "v": 0,
+       "label": "Ticking (quartz, 60 steps)"
+      },
+      {
+       "v": 1,
+       "label": "Smooth sweep"
+      }
+     ]
+    },
+    {
+     "k": "power",
+     "label": "Power (of motor max)",
+     "min": 0,
+     "max": 50,
+     "step": 1,
+     "def": 25,
+     "unit": "%"
+    },
+    {
+     "k": "click",
+     "label": "Tick you feel",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 80,
+     "unit": "%"
+    },
+    {
+     "k": "units",
+     "label": "Dial reads",
+     "type": "choice",
+     "def": 0,
+     "options": [
+      {
+       "v": 0,
+       "label": "Seconds (0 to 60)"
+      },
+      {
+       "v": 1,
+       "label": "Degrees"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "metro",
+   "name": "Metronome",
+   "params": [
+    {
+     "k": "bpm",
+     "label": "Tempo",
+     "min": 30,
+     "max": 200,
+     "step": 1,
+     "def": 90,
+     "unit": " bpm"
+    },
+    {
+     "k": "swing",
+     "label": "Swing  ±",
+     "min": 5,
+     "max": 45,
+     "step": 1,
+     "def": 20,
+     "unit": "°"
+    },
+    {
+     "k": "beats",
+     "label": "Beats per bar",
+     "min": 1,
+     "max": 8,
+     "step": 1,
+     "def": 4,
+     "unit": ""
+    },
+    {
+     "k": "strength",
+     "label": "Strength",
+     "min": 5,
+     "max": 100,
+     "step": 1,
+     "def": 50,
+     "unit": "%"
+    },
+    {
+     "k": "click",
+     "label": "Beat tick",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 80,
+     "unit": "%"
+    },
+    {
+     "k": "sharp",
+     "label": "Tick sharpness",
+     "min": 0,
+     "max": 100,
+     "step": 1,
+     "def": 100,
+     "unit": "%"
+    }
+   ]
+  },
+  {
    "id": "pair",
    "name": "Two knob demo",
    "params": [
@@ -737,6 +1015,77 @@
       {
        "v": 4,
        "label": "Two-person safe"
+      },
+      {
+       "v": 5,
+       "label": "Game"
+      }
+     ]
+    },
+    {
+     "k": "game",
+     "label": "Game",
+     "type": "choice",
+     "def": 0,
+     "for": [
+      5
+     ],
+     "options": [
+      {
+       "v": 0,
+       "label": "Sketch Pad"
+      },
+      {
+       "v": 1,
+       "label": "Buzz Wire"
+      },
+      {
+       "v": 2,
+       "label": "Camera Wheels"
+      },
+      {
+       "v": 3,
+       "label": "Marble Maze"
+      },
+      {
+       "v": 4,
+       "label": "Bow and Arrow"
+      },
+      {
+       "v": 5,
+       "label": "Paddle Ball"
+      },
+      {
+       "v": 6,
+       "label": "Moon Lander"
+      },
+      {
+       "v": 7,
+       "label": "Lock Pick"
+      },
+      {
+       "v": 8,
+       "label": "Catapult"
+      },
+      {
+       "v": 9,
+       "label": "Balance Pole"
+      },
+      {
+       "v": 10,
+       "label": "Fishing Reel"
+      },
+      {
+       "v": 11,
+       "label": "Crane Drop"
+      },
+      {
+       "v": 12,
+       "label": "Road Steer"
+      },
+      {
+       "v": 13,
+       "label": "Beat Keeper"
       }
      ]
     },
@@ -1058,9 +1407,6 @@
   "spring",
   "pid",
   "endstop",
-  "flywheel",
-  "notch",
-  "switch",
   "nonnewt",
   "drag"
  ]

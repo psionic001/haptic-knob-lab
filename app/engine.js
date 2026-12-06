@@ -21,7 +21,7 @@ const HK = (() => {
     // raises the ceiling to 100 % of rated torque, but only for these modes. The rest buzz, rumble or over-click
     // above 50 % in the simulator (4 ms loop delay), so they stay at 50 % even when unlocked.
     FULL_CAP_PCT: 100,
-    FULL_CAP_MODES: ['free', 'endstop', 'flywheel', 'magnet', 'ratchet', 'switch', 'texture', 'menu', 'bungee', 'safe', 'pid', 'drone'],
+    FULL_CAP_MODES: ['free', 'endstop', 'flywheel', 'choc', 'magnet', 'ratchet', 'switch', 'texture', 'menu', 'bungee', 'safe', 'pid', 'drone'],
     // ---------------------------------------------------------------------------
     RATED_NM: 2.39,
     PEAK_NM: 8.36,
@@ -45,6 +45,25 @@ const HK = (() => {
     NO_RAMP: ['drag', 'nonnewt', 'setpos', 'backlash'],   // only ever resist motion: full strength at once
     FAST_RAMP: ['notch', 'switch', 'texture', 'ratchet', 'endstop', 'menu', 'radio', 'safe'],   // move it a fraction of a step at most: 20 ms
     FAST_RAMP_S: 0.02,
+    LATCH_VMAX: 6.3,          // 6 Dec Push Latch: the ejector spring fades out by this outward speed (rad/s, 60 rpm)...
+    DRAWER_R: 0.02,           // 6 Dec Soft-Close Drawer: m of drawer travel per radian of knob (720° = 250 mm); light enough that a
+                              // 15 % cap can follow a hand's shove (heavier, the coupling slipped and the drawer never rolled)
+    DRAWER_DAMP: 60,          // ...soft-close damper at 100 %, per second (x the drawer's inertia): ~17 ms time constant
+    DRAWER_CREEP: 1.0,        // ...the spring draws it shut at about this speed (rad/s, ~10 rpm)
+    CHOC_FLIP_NM: 0.6,        // 5 Dec Chocolate Wheel: the rubber flipper's peak push on a peg at 100 % stiffness...
+    CHOC_FLIP_DEG: 7,         // ...over this much wheel turn either side of the flipper
+    CHOC_FRIC_NM: 0.05,       // ...axle friction at 100 %
+    CHOC_HAND_RISE_S: 0.02, CHOC_HAND_S: 0.3, CHOC_HAND_KEEP: 0.3,   // ...and how it feels a hand (Flywheel: FLY_HAND_S)
+    CLICK_FULL_HZ: 40,        // 5 Dec: detent click pulses at full strength up to this many a second...
+    CLICK_NONE_HZ: 80,        // ...and none from this many (see detentClick). 5 Dec: was 12 / 30 (psionic001: "Notches
+                              // no longer feels sharp and clicky like it used to")
+    CLICK_QUIET_N: 30,        // 5 Dec: cycles after a click pulse whose shaft reversals the oscillation cut ignores
+    CLICK_REV_EXTRA: 0.5,     // 5 Dec: steps further a click the other way needs (a bounce can't re-fire one)
+    // 5 Dec (psionic001: "It should just gently fade in over say 3 seconds and start moving ... make that jump at 0.5 rev
+    // per second"): these modes start on ENABLE / mode change without a first touch, fading in over AUTO_RAMP_S.
+    // Not after a safety cut (oscillation): that still needs a turn by hand.
+    AUTO_START: ['clock'],
+    AUTO_RAMP_S: 3,
     CLICK_HYST: 0.15,         // click pulse: steps past the hump before it can fire again (no re-firing at rest)
     SING_MAX_FRACTION: 0.15,  // the Sing tone never uses more than 15 % of the cap
     SING_MAX_HZ: 250,
@@ -78,6 +97,17 @@ const HK = (() => {
     DRONE_U: 0.6,             // N.m at the knob = the virtual drone's full motor authority
     DRONE_KC: 2.5,            // N.m/rad: hand-to-drone coupling spring. 4 buzzed hands-off at 35 Hz on heavy drones (round 4)
     DRONE_CD: 0.5,            // coupling damping, as a fraction of C_STABLE
+    // v0.5.0 Responsive modes (psionic001, 5 Dec): the knob follows a moving target (a clock hand, a metronome arm).
+    FOLLOW_RPM: 30,           // a target the hand has held back is caught up at no more than this
+    FOLLOW_SOFT_DEG: 4,       // the follow spring reaches its full strength this far from the target
+    TICK_S: 0.08,             // Clock, ticking: each one-second jump of the hand takes this long
+    METRO_RPM: 60,            // Metronome: the arm's top speed
+    CLOCK_FULL_DEG: 6,        // Clock: pushes with its full Power once the hand is this far off (one second), if the
+                              // 4 ms delay allows (spring never stiffer than K_STABLE)
+    FOLLOW_TICK: 0.6,
+    FOLLOW_KV: 0.6,
+    FOLLOW_K: 2.5,            // ...and the follow spring's stiffest slope, N.m/rad: K_STABLE (5) rang at ~40 Hz
+                              //    chasing a 200 bpm metronome (a moving target, 4 ms late)           // ...and the catch-up push, as a share of C_STABLE per rad/s         // Clock / Metronome tick: at most this share of the Strength
   };
   C.DT = 1 / C.LOOP_HZ;
   C.J = C.J_ROTOR + C.J_KNOB;
@@ -113,6 +143,9 @@ const HK = (() => {
   // ---------------------------------------------------------------------------
   // Modes and their sliders. 0-100 sliders are "% of what the cap allows".
   // ---------------------------------------------------------------------------
+  // v0.6.0 Games (psionic001, 5 Dec): the list in the left menu's Games group, in this order (app/games.js)
+  const GAME_NAMES = ['Sketch Pad', 'Buzz Wire', 'Camera Wheels', 'Marble Maze', 'Bow and Arrow', 'Paddle Ball',
+    'Moon Lander', 'Lock Pick', 'Catapult', 'Balance Pole', 'Fishing Reel', 'Crane Drop', 'Road Steer', 'Beat Keeper', 'Canyon Jump', 'Sky Drop Rescue', 'Plank Walk', 'Ball Basket'];
   const MODES = [
     { id: 'free', name: 'Free', sub: 'No effect',
       desc: 'Zero torque. The shaft turns with just its own weight and bearing drag.',
@@ -208,6 +241,19 @@ const HK = (() => {
         { k: 'mass', label: 'Wheel weight', min: 0, max: 2, step: 0.05, def: 1, unit: ' kg' },
         { k: 'dia', label: 'Wheel diameter', min: 100, max: 400, step: 10, def: 250, unit: ' mm' },
         { k: 'fric', label: 'Friction', min: 0, max: 100, step: 1, def: 20, unit: '%' }] },
+    // 5 Dec (psionic001: "a sectored chocolate wheel ... with a flipper at the top ... a digital version of its analogue
+    // counterpart ... make sure I have a flexible rubber flipper at the top"). The Flywheel's virtual wheel, with a
+    // peg between every two sectors and a rubber flipper at the top that each peg has to bend past.
+    { id: 'choc', name: 'Chocolate Wheel', sub: 'Spin it, the flipper picks',
+      desc: 'A spinning prize wheel. Give it a good spin: it coasts like a heavy wheel, and every peg flicks past the rubber flipper at the top with a slap. As it slows, the flipper starts to catch the pegs, and the last one may not make it over and rocks back into the sector before. The sector under the flipper when it stops wins. Rubber sets how much of each push the flipper gives back.',
+      params: [
+        { k: 'n', label: 'Sectors', min: 4, max: 24, step: 1, def: 9, unit: '' },
+        { k: 'mass', label: 'Wheel weight', min: 0.2, max: 2, step: 0.05, def: 1, unit: ' kg' },
+        { k: 'dia', label: 'Wheel diameter', min: 100, max: 400, step: 10, def: 300, unit: ' mm' },
+        { k: 'fric', label: 'Friction', min: 0, max: 100, step: 1, def: 10, unit: '%' },
+        { k: 'flip', label: 'Flipper stiffness', min: 10, max: 100, step: 1, def: 50, unit: '%' },
+        { k: 'rubber', label: 'Rubber (gives back)', min: 0, max: 100, step: 1, def: 60, unit: '%' },
+        { k: 'click', label: 'Flipper slap', min: 0, max: 100, step: 1, def: 60, unit: '%' }] },
     { id: 'menu', name: 'Menu List', sub: 'Positions with ends',
       desc: 'A row of positions you click through, with a wall past the first and last, like a menu or volume steps on a smart knob. Starts at position 0 where you touch it.',
       params: [
@@ -229,6 +275,25 @@ const HK = (() => {
         { k: 'slack', label: 'Slack  ±', min: 0, max: 180, step: 5, def: 30, unit: '°' },
         { k: 'stretch', label: 'Stretch to full', min: 20, max: 720, step: 10, def: 180, unit: '°' },
         { k: 'strength', label: 'Strength', min: 0, max: 100, step: 1, def: 60, unit: '%' }] },
+    // 6 Dec (psionic001: "Like a push to release cupboard closure. Push in and it pushes back a little and it's locked, then
+    // push in again and it springs out"). Clockwise = pushing the door in. Starts closed (latched).
+    { id: 'latch', name: 'Push Latch', sub: 'Push to open, push to close',
+      desc: 'A push-to-open cupboard catch. Turning clockwise pushes the door in. Closed: push in past the stop and let go, and the spring pops the door out. Open: push it in until it bottoms out, let go, and it springs back a little and stays latched. A click each time the catch moves.',
+      params: [
+        { k: 'out', label: 'Pop-out distance', min: 20, max: 180, step: 5, def: 60, unit: '°' },
+        { k: 'push', label: 'Push-in travel past closed', min: 6, max: 30, step: 1, def: 12, unit: '°' },
+        { k: 'spring', label: 'Spring', min: 0, max: 100, step: 1, def: 50, unit: '%' },
+        { k: 'click', label: 'Catch click', min: 0, max: 100, step: 1, def: 60, unit: '%' }] },
+    // 6 Dec (psionic001: "a freewheel version that has an anti slam ... slam a drawer closed, but when almost closed it comes
+    // to a gentle stop"). The Flywheel's virtual body as a drawer on runners; clockwise = closing.
+    { id: 'drawer', name: 'Soft-Close Drawer', sub: 'Slam it, it closes gently',
+      desc: 'A heavy drawer on runners. Anticlockwise pulls it open, clockwise pushes it shut. Give it a shove and it rolls; in the last stretch a soft-close damper catches it and draws it gently shut, however hard you slam it. It stops with a clunk when pulled fully open.',
+      params: [
+        { k: 'mass', label: 'Drawer weight', min: 0.5, max: 10, step: 0.5, def: 3, unit: ' kg' },
+        { k: 'travel', label: 'Knob turn, closed to fully open', min: 90, max: 1080, step: 10, def: 720, unit: '°' },
+        { k: 'zone', label: 'Soft-close zone', min: 10, max: 90, step: 1, def: 40, unit: '°' },
+        { k: 'soft', label: 'Soft-close damper', min: 0, max: 100, step: 1, def: 70, unit: '%' },
+        { k: 'fric', label: 'Runner friction', min: 0, max: 100, step: 1, def: 15, unit: '%' }] },
     { id: 'backlash', name: 'Gear Backlash', sub: 'Loose gears, real load',
       desc: 'A worn gear train. Free play, then the teeth meet with a clack and you drive the load. Every change of direction crosses the play again.',
       params: [
@@ -243,6 +308,30 @@ const HK = (() => {
         { k: 'n3', label: '3rd number (right)', min: 0, max: 99, step: 1, def: 10, unit: '' },
         { k: 'click', label: 'Click strength', min: 0, max: 100, step: 1, def: 50, unit: '%' }],
       actions: ['lock'] },
+    // v0.5.0 Responsive (psionic001, 5 Dec: "outside data feeding these motors"). These modes move the knob
+    // themselves, after the usual first touch. A hand can always hold them back (Strength sets how hard they push).
+    { id: 'clock', name: 'Clock', sub: 'A second hand you can feel', group: 'resp',
+      desc: 'The knob is the second hand of a clock, set to your computer\'s time: one turn a minute. Ticking jumps 6 degrees every second with a tick you can feel, like a quartz clock. Smooth sweeps round without stopping, like a mechanical watch. It holds each second with the Power you set: push it on or hold it back and it returns to the right second when you let go. Unlike the other modes it starts by itself: ENABLE fades it in over 3 seconds and it turns to the right time at half a turn a second.',
+      params: [
+        { k: 'style', label: 'Hand', type: 'choice', def: 0,
+          options: [{ v: 0, label: 'Ticking (quartz, 60 steps)' }, { v: 1, label: 'Smooth sweep' }] },
+        // 5 Dec (psionic001): "it just feels too weak. A slider ... from 0 to 50 % of max torque, and it simply just tries
+        // to hold at each of its positions". % of the motor's rated torque (2.39 N.m); the torque cap still applies.
+        { k: 'power', label: 'Power (of motor max)', min: 0, max: 50, step: 1, def: 25, unit: '%' },
+        { k: 'click', label: 'Tick you feel', min: 0, max: 100, step: 1, def: 80, unit: '%' },
+        // 5 Dec (psionic001): "clock should be in seconds not degrees". Display only: the dial and trace read in seconds.
+        { k: 'units', label: 'Dial reads', type: 'choice', def: 0,
+          options: [{ v: 0, label: 'Seconds (0 to 60)' }, { v: 1, label: 'Degrees' }] }] },
+    { id: 'metro', name: 'Metronome', sub: 'Swings and ticks in time', group: 'resp',
+      desc: 'A metronome arm: the knob swings side to side in time and ticks at the end of each swing. The first beat of each bar ticks harder. Rest a finger on it to feel the beat, or hold it still and feel each beat push. It starts after your first touch, like every mode.',
+      params: [
+        { k: 'bpm', label: 'Tempo', min: 30, max: 200, step: 1, def: 90, unit: ' bpm' },
+        { k: 'swing', label: 'Swing  ±', min: 5, max: 45, step: 1, def: 20, unit: '°' },
+        { k: 'beats', label: 'Beats per bar', min: 1, max: 8, step: 1, def: 4, unit: '' },
+        { k: 'strength', label: 'Strength', min: 5, max: 100, step: 1, def: 50, unit: '%' },
+        { k: 'click', label: 'Beat tick', min: 0, max: 100, step: 1, def: 80, unit: '%' },
+        // 5 Dec (psionic001): "a sharper tick at each end like the real thing". 100 % = a 2 ms knock.
+        { k: 'sharp', label: 'Tick sharpness', min: 0, max: 100, step: 1, def: 100, unit: '%' }] },
     // v0.4.0 (psionic001, 2 Dec): two knobs, one feel. Needs exactly two drives on the cable (live) or runs as two
     // virtual knobs (simulator). Both knobs use this mode together; the Pair class below links them.
     { id: 'pair', name: 'Two knob demo', sub: 'Two knobs, one feel',
@@ -250,7 +339,10 @@ const HK = (() => {
       params: [
         { k: 'kind', label: 'Demo', type: 'choice', def: 0,
           options: [{ v: 0, label: 'Linked shaft' }, { v: 1, label: 'Two-key launch' }, { v: 2, label: 'Tug of war' },
-                    { v: 3, label: 'Remote surgery' }, { v: 4, label: 'Two-person safe' }] },
+                    { v: 3, label: 'Remote surgery' }, { v: 4, label: 'Two-person safe' }, { v: 5, label: 'Game' }] },
+        // v0.6.0 (5 Dec) Games: which game (chosen in the left menu's Games group; see app/games.js)
+        { k: 'game', label: 'Game', type: 'choice', def: 0, for: [5],
+          options: GAME_NAMES.map((n, i) => ({ v: i, label: n })) },
         { k: 'ratio', label: 'Gear ratio (A turns per B turn)', min: 1, max: 8, step: 1, def: 1, unit: ' : 1', for: [0] },
         { k: 'reverse', label: 'Direction', type: 'choice', def: 0, for: [0],
           options: [{ v: 0, label: 'Same way' }, { v: 1, label: 'Reversed' }] },
@@ -286,7 +378,8 @@ const HK = (() => {
     { k: 'wave', label: 'Tone', type: 'choice', def: 0,
       options: [{ v: 0, label: 'Smooth hum' }, { v: 1, label: 'Buzzy' }] },
   ];
-  const SING_MODES = new Set(['spring', 'pid', 'endstop', 'flywheel', 'notch', 'switch', 'nonnewt', 'drag']);
+  // 5 Dec (psionic001): not Notches, Rotary Switch or Flywheel any more ("doesn't work" / "let's forget that one")
+  const SING_MODES = new Set(['spring', 'pid', 'endstop', 'nonnewt', 'drag']);
 
   function defaults(list) { const o = {}; for (const p of list) o[p.k] = p.def; return o; }
 
@@ -302,6 +395,7 @@ const HK = (() => {
     const x = sharp / 100;
     st.pulseN = 2 * Math.round(4 - 3 * x); st.pulseLeft = st.pulseN; st.pulseDir = dir;
     st.pulseA = cap * (0.3 + 0.5 * x);
+    st.pulseQuiet = C.CLICK_QUIET_N;
   }
   function pulseTorque(st) {
     if (!st || !(st.pulseLeft > 0)) return 0;
@@ -312,9 +406,58 @@ const HK = (() => {
   function detentClick(st, sharp, u, cap) {
     if (!st || !(sharp > 0)) return;
     if (st.clickIdx === null) { st.clickIdx = Math.floor(u + 0.5); return; }
-    const h = 0.5 + C.CLICK_HYST;
-    if (u > st.clickIdx + h) { st.clickIdx = Math.floor(u + 0.5); pulseFire(st, sharp, 1, cap); }
-    else if (u < st.clickIdx - h) { st.clickIdx = Math.floor(u + 0.5); pulseFire(st, sharp, -1, cap); }
+    // 5 Dec: a click the other way from the last one needs CLICK_REV_EXTRA more travel (the kick of a sharp click
+    // at a high cap bounced the light knob back over the edge; a hand turning back just loses that one click)
+    const h = 0.5 + C.CLICK_HYST, hu = h + (st.clickDir === -1 ? C.CLICK_REV_EXTRA : 0), hd = h + (st.clickDir === 1 ? C.CLICK_REV_EXTRA : 0);
+    let dir = 0;
+    if (u > st.clickIdx + hu) dir = 1; else if (u < st.clickIdx - hd) dir = -1;
+    if (!dir) return;
+    st.clickIdx = Math.floor(u + 0.5);
+    // 5 Dec (psionic001: "Notches randomly the notches turns off and just slips"; rec 22:13, 2.5 deg notches, sharpness
+    // 82 %, ~100 clicks/s of ~1 N.m shook the knob into the oscillation cut): clicks fade out as they come faster,
+    // full up to CLICK_FULL_HZ, none from CLICK_NONE_HZ (a fast spin is a smooth purr of the notches alone)
+    const dt = st.clickT === null ? 1 : st.now - st.clickT; st.clickT = st.now;
+    // 5 Dec (psionic001: notches "no longer feel sharp and clicky"): the real cause of the 5 Dec cut-outs was that a sharp
+    // click (0.85 N.m for 2 ms at a 50 % cap) swings the bare knob through ~60 rpm both ways, which the oscillation
+    // cut counted, even turning slowly. Now the cut ignores the shaft's reversals for CLICK_QUIET_N ms after a click
+    // that carries on the way the last one went (a hand turning), so clicks keep full strength up to 40 a second.
+    // A click that goes the other way gets no quiet window, so a click-driven buzz is still caught.
+    const same = dir === st.clickDir; st.clickDir = dir;
+    const f = clamp((C.CLICK_NONE_HZ - 1 / Math.max(dt, 1e-3)) / (C.CLICK_NONE_HZ - C.CLICK_FULL_HZ), 0, 1);
+    if (f > 0) { pulseFire(st, sharp, dir, cap); st.pulseA *= f; if (!same) st.pulseQuiet = 0; }
+  }
+
+  // v0.5.0 Responsive: angle into [-pi, pi), and a soft spring + damper that follows a moving target (tgt rad,
+  // wt rad/s). A held-back knob is caught up at FOLLOW_RPM or less (the speed governor in tick()).
+  const wrapPi = x => x - TAU * Math.floor((x + Math.PI) / TAU);
+  // The spring pulls toward st.fx, a stand-in for the target that moves to it at the target's own speed plus
+  // FOLLOW_RPM, and never runs more than FOLLOW_SOFT_DEG ahead of the knob. So a hand that holds the knob feels
+  // the full Strength, and once let go the knob catches up at about FOLLOW_RPM (a jump to a target that ran on
+  // 90 deg reached 125 rpm through the 4 ms delay). ff covers the shaft's own sliding friction along the way.
+  function follow(p, th, tgt, wt, w, cap, st, wrap) {
+    const F = (p.strength / 100) * cap;
+    let k = F / d2r(C.FOLLOW_SOFT_DEG), limited = false;
+    if (k > C.FOLLOW_K) { k = C.FOLLOW_K; limited = true; }
+    const c = Math.min(2 * 0.7 * Math.sqrt(k * C.J), C.C_STABLE);
+    let x = wrap ? th - wrapPi(th - tgt) : tgt, xv = wt;
+    if (st) {
+      if (st.fx === null) st.fx = th;
+      const d = wrap ? wrapPi(tgt - st.fx) : tgt - st.fx, lim = (Math.abs(wt) + fromRpm(C.FOLLOW_RPM)) * C.DT;
+      const E = d2r(C.FOLLOW_SOFT_DEG);
+      x = st.fx + clamp(d, -lim, lim);
+      st.fcatch = Math.abs(d) > lim;                               // (no ticks while catching up)
+      if (st.fcatch) xv = clamp(d, -lim, lim) / C.DT;   // catching up (never the knob's own speed: that
+      x = th + clamp(x - th, -E, E);                              // took the damping away, 200 bpm rang)
+      st.fx = x;
+    }
+    const ff = xv === wt ? Math.min(F, C.FLY_FF) * Math.tanh(xv / 0.1) : 0;
+    let T = clamp(-k * (th - x), -F, F) - c * (w - xv) + ff;
+    // push like a speed servo: never along faster than the target plus FOLLOW_RPM (a held, wound-up follow
+    // spring let go reached 104 rpm: its stored energy alone is ~100 rpm on this shaft)
+    const vc = fromRpm(C.FOLLOW_RPM);
+    if (T > 0) T = Math.min(T, C.FOLLOW_KV * C.C_STABLE * (Math.max(wt, 0) + vc - w));
+    else if (T < 0) T = Math.max(T, C.FOLLOW_KV * C.C_STABLE * (Math.min(wt, 0) - vc - w));
+    return { T, limited };
   }
 
   // Learn PID gains, shared by the torque and speed-loop versions.
@@ -649,8 +792,10 @@ const HK = (() => {
         break;
       }
 
+      case 'choc':
+      case 'drawer':
       case 'flywheel': {
-        const r = p.dia / 2000, Jv = 0.5 * p.mass * r * r;
+        const r = p.dia / 2000, Jv = id === 'drawer' ? p.mass * C.DRAWER_R * C.DRAWER_R : 0.5 * p.mass * r * r;
         if (!st) {           // curve preview: resistance felt when spinning up an idle wheel
           T = -Math.min(cap, 0.8 * C.C_STABLE * Math.abs(w)) * Math.sign(w);
           break;
@@ -672,17 +817,67 @@ const HK = (() => {
         // friction otherwise pumped a gripped knob into a 3 Hz wobble (round 1, v0.3.1)
         const ff = C.FLY_FF * Math.tanh(st.wv / 0.5) * clamp(3 - Math.abs(Tc) / C.FLY_DEADBAND, 0, 1);
         const dz = Math.sign(Tc) * Math.max(0, Math.abs(Tc) - C.FLY_DEADBAND);
-        const fr = (p.fric / 100) * (0.04 * cap * Math.tanh(st.wv / 0.5) + 0.0005 * st.wv);
+        // (Chocolate Wheel: an axle friction that doesn't shrink with the cap and stops the wheel dead; the Flywheel's
+        // fades at low speed, so at a 5 % cap a slow wheel crept on at ~1 rpm for over 10 s)
+        const fr = id === 'choc' ? (p.fric / 100) * (C.CHOC_FRIC_NM * Math.tanh(st.wv / 0.2) + 0.0005 * st.wv)
+          : (p.fric / 100) * (0.04 * cap * Math.tanh(st.wv / 0.5) + 0.0005 * st.wv);
         // the wheel's own damping against the knob (only ever slows the wheel; the knob doesn't feel it):
         // a gripped knob no longer has the wheel bouncing on its coupling for seconds (round 2, v0.3.1)
         // v0.3.2 (psionic001: "the knob should match the screen; at 0 friction it should run forever"): only with a
         // hand on it (coupling past the band). Before, the knob's own friction lag drained the wheel to a stop.
-        st.fh = Math.max(clamp(Math.abs(Tc) / C.FLY_DEADBAND - 1, 0, 1), (st.fh || 0) * Math.exp(-C.DT / C.FLY_HAND_S));
+        // Chocolate Wheel (5 Dec): after a flick the light knob springs back off the wound coupling, and the Flywheel
+        // rule read that as a hand and braked the wheel, losing ~70 % of the spin in 0.1 s. Here a hand only counts
+        // when it brakes the wheel (or is already holding it) for ~20 ms; the spring-back pushes the other way.
+        if (id === 'choc' || id === 'drawer') {     // (6 Dec: the drawer too: a shoved drawer must roll on)
+          const f0 = st.fh || 0, h = (Tc * st.wv > 0 || f0 > C.CHOC_HAND_KEEP) ? clamp(Math.abs(Tc) / C.FLY_DEADBAND - 1, 0, 1) : 0;
+          st.fh = h > f0 ? f0 + (h - f0) * (1 - Math.exp(-C.DT / C.CHOC_HAND_RISE_S)) : Math.max(h, f0 * Math.exp(-C.DT / C.CHOC_HAND_S));
+        } else st.fh = Math.max(clamp(Math.abs(Tc) / C.FLY_DEADBAND - 1, 0, 1), (st.fh || 0) * Math.exp(-C.DT / C.FLY_HAND_S));
         const hand = st.fh;     // a hand was felt in the last ~0.5 s: the wheel locks to the knob
         const rv = st.wv - w, dmp = rv * st.wv > 0 ? hand * C.FLY_WD * Math.sqrt(C.FLY_KC * Jv) * Math.sign(rv) * Math.max(0, Math.abs(rv) - C.FLY_WD_DB * (1 - hand)) : 0;
-        st.wv += C.DT * (-dz - fr - dmp) / Jv;
+        // Chocolate Wheel: the flap at the top (u = where the nearest peg is, clockwise from the flap's line).
+        // 5 Dec (psionic001: "flips the wrong way when bouncing against it ... magnets towards the pins ... make it act
+        // more like rubber, but don't stretch it"): a stiff rubber blade hanging at u = 0. A peg that reaches the
+        // line starts to bend it the way the peg is going (flipS = that side); the bent blade only ever pushes the
+        // peg BACK, harder the further it is bent, until the peg slips off its tip at CHOC_FLIP_DEG (the slap).
+        // A peg that doesn't make it is pushed back to the line, giving back 'rubber' of the push, and the blade
+        // hangs straight again behind it. Nothing pulls a peg in or flicks it on.
+        let Tf = 0;
+        if (id === 'choc') {
+          const S = TAU / Math.max(1, Math.round(p.n)), Wf = d2r(C.CHOC_FLIP_DEG);
+          const u = st.wvAngle - S * Math.round(st.wvAngle / S);
+          if (st.flipU !== null) {
+            const crossed = Math.abs(u) < Wf && Math.abs(st.flipU) < Wf && (u < 0) !== (st.flipU < 0);
+            if (!st.flipS) { if (crossed) st.flipS = u < 0 ? -1 : 1; }                // reaches the blade
+            else if (u * st.flipS < 0) st.flipS = 0;                                     // back past the line: straight again
+            else if (Math.abs(u) >= Wf) {                                                // slips off the tip: the slap
+              st.flipS = 0;
+              if (p.click > 0) { pulseFire(st, 90, Math.sign(st.wv) || 1, cap); st.pulseA *= p.click / 100; }
+            }
+          }
+          if (st.flipS) Tf = -st.flipS * (p.flip / 100) * C.CHOC_FLIP_NM * Math.min(1, Math.abs(u) / Wf) * (st.flipS * st.wv < 0 ? p.rubber / 100 : 1);
+          st.flipU = u;
+        }
+        // Soft-Close Drawer (6 Dec): in the last 'zone' before closed, a one-way damper slows the drawer going shut
+        // and a light spring draws it in, so it creeps the last bit at ~10 rpm however hard it was slammed
+        if (id === 'drawer') {
+          const Z = d2r(p.zone), c = (p.soft / 100) * Jv * C.DRAWER_DAMP;
+          if (st.wvAngle > -Z && st.wvAngle < 0 && c > 0) Tf = c * C.DRAWER_CREEP - (st.wv > 0 ? c * st.wv : 0);
+        }
+        st.wv += C.DT * (-dz - fr - dmp + Tf) / Jv;
         st.wvAngle += st.wv * C.DT;
-        T = clamp(Tc + ff, -cap, cap);
+        if (id === 'drawer') {                         // the runners' stops: shut at 0, fully open at -travel
+          const D = d2r(p.travel);
+          if (st.wvAngle > 0) { if (st.wv > 1.5) pulseFire(st, 70, 1, cap), st.pulseA *= Math.min(1, st.wv / 15); st.wvAngle = 0; st.wv = Math.min(0, st.wv); }
+          if (st.wvAngle < -D) { if (st.wv < -1.5) pulseFire(st, 60, -1, cap), st.pulseA *= Math.min(1, -st.wv / 10); st.wvAngle = -D; st.wv = Math.max(0, -0.1 * st.wv); }
+        }
+        T = clamp(Tc + ff, -cap, cap) + (id === 'choc' || id === 'drawer' ? pulseTorque(st) : 0);
+        if (id === 'drawer') {
+          // the knob's own momentum: a light drawer can't stop it through the coupling, so the soft-close damper and
+          // the open stop's soak also act on the knob (one way only, 0.8 x C_STABLE at most)
+          const D = d2r(p.travel), Z = d2r(p.zone);
+          if (w > 0 && th > -Z && th < d2r(5)) T -= 0.8 * C.C_STABLE * (p.soft / 100) * w;
+          if (th < -D) T -= 0.8 * C.C_STABLE * w;      // past the open stop: soak both ways (a yanked knob let go there rebounded at ~360 rpm)
+        }
         break;
       }
 
@@ -768,6 +963,38 @@ const HK = (() => {
         break;
       }
 
+      case 'latch': {
+        // Push Latch (6 Dec): a push-push catch. th > 0 = door pushed in past closed. The ejector spring pushes the
+        // door out wherever the plunger touches it (th > -out), stronger when compressed, and fades as the door moves
+        // out faster (never flings it: the fade's slope is kept under C_STABLE). Latched: a wall at +3° holds the
+        // door in against the spring. Bottoming out at 'push' (a firm stop) toggles the catch, once per push.
+        const O = d2r(p.out), Pp = d2r(p.push), Lp = d2r(3), Kw = 0.8 * C.K_STABLE;
+        // (at least ~0.06 N.m, so even a 5 % cap pops the door out past the shaft's own friction)
+        const F = p.spring > 0 ? Math.max((p.spring / 100) * 0.25 * cap, Math.min(0.06, 0.5 * cap)) : 0;   // gentle: a hand must win
+        let latched = false;
+        if (st) {
+          if (st.latch === null) { st.latch = th > -d2r(5); st.lArm = true; }
+          // re-armed only once the door has settled back (latched) or popped out (open) for 0.12 s: a door let go
+          // at the bottom bounced off the catch, came back to the bottom and toggled again
+          st.lT = (st.latch ? th < Lp + d2r(4) : th < -d2r(5)) ? st.lT + C.DT : 0;
+          if (!st.lArm && st.lT >= 0.12) st.lArm = true;
+          if (st.lArm && th >= Pp - d2r(1.5)) {
+            st.latch = !st.latch; st.lArm = false;
+            if (p.click > 0) { pulseFire(st, 85, -1, cap); st.pulseA *= p.click / 100; }
+          }
+          latched = st.latch;
+        }
+        if (th > -O && F > 0) {
+          const vmax = Math.max(C.LATCH_VMAX, F / (0.8 * C.C_STABLE)), comp = clamp((th + O) / (O + Pp), 0, 1);
+          T -= F * (0.35 + 0.65 * comp) * clamp(1 + w / vmax, 0, 1);
+        }
+        if (latched && th < Lp) T += Math.min(cap, Kw * (Lp - th)) - (w < 0 ? 0.5 * C.C_STABLE * w : 0);
+        if (th > Pp) T -= Kw * (th - Pp) + (w > 0 ? 0.5 * C.C_STABLE * w : 0);
+        if (th < -O) T -= 0.3 * C.C_STABLE * w;          // the open door: a little hinge drag
+        if (st) T += pulseTorque(st);
+        break;
+      }
+
       case 'bungee': {
         // v0.3 Bungee: slack in the middle, then a cord that gets firmer the further you stretch it.
         const S = d2r(p.slack), F = (p.strength / 100) * cap;
@@ -821,6 +1048,65 @@ const HK = (() => {
         break;
       }
 
+      case 'clock': {
+        const now = st ? st.now : 0, deg = d2r(6);
+        let tgt, wt = 0;
+        if (p.style === 1) { tgt = deg * now; wt = deg; }
+        else {
+          const n = Math.floor(now), s = Math.min((now - n) / C.TICK_S, 1);
+          tgt = deg * (n + s * s * (3 - 2 * s));
+          if (s < 1) wt = deg * 6 * s * (1 - s) / C.TICK_S;
+          if (st) {
+            if (st.clkN !== null && n !== st.clkN && p.click > 0 && !st.fcatch) { pulseFire(st, 100, 1, cap); st.pulseA *= p.click / 100; }   // 5 Dec: louder, sized to the cap (0.8 x cap at 100 %)
+            st.clkN = n;
+          }
+        }
+        // 5 Dec: holds the hand on the right second with up to Power; push it on or hold it back and it returns
+        // there: a spring to the right second, full Power from CLOCK_FULL_DEG off. A knob let go far off time
+        // springs back like Spring mode does (the normal speed limit in tick(); 120-240 rpm peak through the 4 ms
+        // delay at a 50 % cap, as Spring at full stiffness let go from 30 deg). No tick while it is off time.
+        const e = wrapPi(th - tgt), F = Math.min((p.power / 100) * C.RATED_NM, cap);
+        let k = F / d2r(C.CLOCK_FULL_DEG);
+        if (k > C.FOLLOW_K) { k = C.FOLLOW_K; limited = true; }      // K_STABLE rang at 25 Hz once let go
+        const c = Math.min(2 * 0.7 * Math.sqrt(k * C.J), C.C_STABLE);
+        // 5 Dec: at the start the spring's anchor st.fx walks from where the knob is to the right second at
+        // FOLLOW_RPM (half a turn a second), never more than the full-Power stretch ahead of the knob
+        let x = th - e;
+        if (st) {
+          if (st.fx === null) { st.fx = th; st.fwalk = true; }
+          if (st.fwalk) {
+            const d = wrapPi(tgt - st.fx), lim = fromRpm(C.FOLLOW_RPM) * C.DT, E = k > 0 ? F / k : 0;
+            if (Math.abs(d) <= lim) st.fwalk = false;
+            x = st.fx + clamp(d, -lim, lim);
+            x = d > 0 ? Math.min(x, th + E) : Math.max(x, th - E);
+          }
+          st.fx = x;
+        }
+        T = clamp(-k * (th - x) - c * (w - wt), -F, F) + Math.min(F, C.FLY_FF) * Math.tanh(wt / 0.1) + pulseTorque(st);
+        if (st) { st.fcatch = Math.abs(e) > d2r(3); st.ftgt = th - e; st.flim = C.FOLLOW_RPM; }
+        break;
+      }
+
+      case 'metro': {
+        // the arm never swings faster than METRO_RPM: at a fast tempo the swing gets smaller (200 bpm: ±34 deg)
+        const now = st ? st.now : 0, f = p.bpm / 60, ph = now * f, A = Math.min(d2r(p.swing), fromRpm(C.METRO_RPM) / (Math.PI * f));
+        const tgt = -A * Math.cos(Math.PI * ph), wt = A * Math.PI * f * Math.sin(Math.PI * ph);
+        if (st) {
+          const n = Math.floor(ph);
+          if (st.beatN !== null && n !== st.beatN && p.click > 0 && !st.fcatch) {
+            // 5 Dec: a knock at each end of the swing, its own size (not tied to Strength): sharp 100 % click 50 %
+            // = 0.4 x cap for 2 ms on the first beat of the bar, half that on the others
+            pulseFire(st, p.sharp, tgt > 0 ? -1 : 1, cap);
+            st.pulseA *= (p.click / 100) * (n % Math.max(1, Math.round(p.beats)) === 0 ? 1 : 0.7);   // 5 Dec: louder
+          }
+          st.beatN = n;
+        }
+        const r = follow(p, th, tgt, wt, w, cap, st, false);
+        T = r.T + pulseTorque(st); limited = r.limited;
+        if (st) { st.ftgt = tgt; st.flim = Math.max(C.FOLLOW_RPM, 1.8 * toRpm(A * Math.PI * f)); }
+        break;
+      }
+
       case 'pair':
         // v0.4.0: the torque comes from the Pair class (it needs both knobs). Curves: nothing to draw.
         T = st ? (st.pairT || 0) : 0;
@@ -858,6 +1144,10 @@ const HK = (() => {
   // over the stiction added nothing and made A heavier to hold against a held B, so it is not used.)
   const PAIR_FC = 0.02, PAIR_FC_W = 2;
   const PAIR_VFF = 0.6;    // x C_STABLE; 1.0 started to ring
+  const PAIR_TOP = 0.6;    // 5 Dec: the gear's top speed at A, x the overspeed trip
+  const PAIR_LIM_X = 1.15; // A may be driven to this x the speed B asks for
+  const PAIR_TOP_D = 1.0;  // x C_STABLE: drag on B above the gear's top speed
+  const PAIR_LEAD_DEG = 1; // B counts as leading once the link is twisted this far ahead of A (at B)
   function fricAssist(T, w) {
     return clamp(Math.abs(w) / PAIR_FC_W, 0, 1) * PAIR_FC * Math.sign(w);
   }
@@ -868,7 +1158,9 @@ const HK = (() => {
   // gearbox); surgery notch half-width; geared safe: slipping clutch between the dials
   const TUG_HCAP_MAX = 0.75;
   const SURG_NOTCH_DEG = 6;
+  const SURG_ZONE_DEG = 50;                        // 5 Dec: the wall / sponge block's width (drawn red / amber)
   const SAFE2_GEAR_SLIP = 10, SAFE2_GEAR_STIFF = 40;
+  const SAFE2_CLICK_SHARP = 20, SAFE2_CLICK_A = 0.5;   // 5 Dec: soft number click (6 ms, 0.2 x cap at 100 %)
 
   function keyTorque(x, w, p, cap, held, failed) {
     const K0 = d2r(p.key), xin = KEY_IN * K0;
@@ -886,6 +1178,64 @@ const HK = (() => {
     return clamp(T, -cap, cap);
   }
 
+  // ---------------------------------------------------------------------------
+  // v0.6.0 Games (psionic001, 5 Dec 2026). The game itself (marble, ball, lander...) runs on the screen; it
+  // sends each knob a FEEL made of these few parts, and this 1 kHz law plays it with every safety rule as usual
+  // (touch gate, ramp, speed governor, overspeed, oscillation cut, cap). The screen sees the knobs ~60 times a
+  // second, so springs, walls and drag are played here at 1 kHz; impacts arrive as one-shot taps ~20-40 ms late.
+  //   k    spring towards x0 (rad from zero), in cap per rad (stiffness never over 0.8 x K_STABLE)
+  //   c    damping towards speed v0 (rad/s), x C_STABLE (0..1)
+  //   f    sliding drag, x cap (0..1)
+  //   lo, hi  hard walls (rad from zero, null = none), wk x K_STABLE (0..1)
+  //   bias constant push, x cap (-0.6..0.6)
+  //   det  detents per turn (0 = none), detA depth x cap, detS click sharpness (0 = no click)
+  //   tap  a counter: each new value fires one click pulse (tapA x cap at most 1, sharpness tapS, way tapD)
+  //   bz   a counter: each new value starts a buzz (bzA x cap at most 0.3, bzHz, bzMs at most 600 ms)
+  //   rum  continuous rumble, x the Sing limit (SING_MAX_FRACTION x cap), at rumHz
+  const GAME_ZERO = { k: 0, x0: 0, v0: 0, c: 0, f: 0, lo: null, hi: null, wk: 0.8, bias: 0, det: 0, detA: 0, detS: 0,
+                      tap: 0, tapA: 0, tapS: 80, tapD: 1, bz: 0, bzA: 0, bzHz: 60, bzMs: 0, rum: 0, rumHz: 60 };
+  const fin = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+  function gameSanitize(m, old) {
+    const o = Object.assign({}, old || GAME_ZERO), n = (k, lo, hi) => { if (m && k in m) o[k] = clamp(fin(m[k], o[k]), lo, hi); };
+    if (!m || typeof m !== 'object') return o;
+    n('k', 0, 20); n('x0', -1e4, 1e4); n('v0', -50, 50); n('c', 0, 1); n('f', 0, 1); n('wk', 0, 1); n('bias', -0.6, 0.6);
+    n('det', 0, 360); o.det = Math.round(o.det); n('detA', 0, 1); n('detS', 0, 100);
+    n('tap', -1e9, 1e9); n('tapA', 0, 1); n('tapS', 0, 100); n('tapD', -1, 1); o.tapD = o.tapD < 0 ? -1 : 1;
+    n('bz', -1e9, 1e9); n('bzA', 0, 0.3); n('bzHz', 20, 200); n('bzMs', 0, 600);
+    n('rum', 0, 1); n('rumHz', 30, C.SING_MAX_HZ);
+    for (const k of ['lo', 'hi']) if (m && k in m) o[k] = m[k] === null ? null : clamp(fin(m[k], 0), -1e4, 1e4);
+    return o;
+  }
+  function gameTorque(g, gs, th, w, cap, st, t, live) {
+    let T = 0, K = g.k * cap;
+    if (K > 0.8 * C.K_STABLE) K = 0.8 * C.K_STABLE;
+    if (K > 0) T -= K * (th - g.x0);
+    if (g.c > 0) T -= g.c * C.C_STABLE * (w - g.v0);
+    // (5 Dec, games study) the drag's slope at standstill (f x cap / w0) is kept under 0.8 x C_STABLE: steeper,
+    // it is too much damping for the 4 ms loop and a released knob chatters (oscillation cut at 50 % cap)
+    if (g.f > 0) T -= g.f * cap * Math.tanh(w / Math.max(0.3, g.f * cap / (0.8 * C.C_STABLE)));
+    const kw = g.wk * C.K_STABLE;
+    if (g.hi !== null && th > g.hi) T -= kw * (th - g.hi) + 0.3 * C.C_STABLE * w;
+    if (g.lo !== null && th < g.lo) T -= kw * (th - g.lo) + 0.3 * C.C_STABLE * w;
+    T += g.bias * cap;
+    if (g.det > 0) {
+      // detents never make the total stiffness (spring + detent) more than K_STABLE
+      const s = TAU / g.det, A = Math.min(g.detA * cap, Math.max(0, C.K_STABLE - Math.max(0, K)) * s / TAU);
+      T += -A * Math.sin(TAU * th / s) - C.settleDamp(A * TAU / s, w) * w;
+      if (live && g.detS > 0) detentClick(st, g.detS, th / s, cap);
+    }
+    if (g.tap !== gs.tap) {
+      if (gs.tap !== null && live && g.tapA > 0) { pulseFire(st, g.tapS, g.tapD, cap); st.pulseA *= g.tapA; }
+      gs.tap = g.tap;
+    }
+    if (g.bz !== gs.bz) { if (gs.bz !== null && live) { gs.bzT0 = t; gs.bzEnd = t + g.bzMs / 1000; } gs.bz = g.bz; }
+    if (live && t < gs.bzEnd) T += g.bzA * cap * Math.sin(TAU * g.bzHz * (t - gs.bzT0));
+    // (5 Dec, games study) a rumble never swings a free knob faster than ~10 rpm (J w x 1.05 rad/s): stronger, a
+    // lightly held knob shakes past the oscillation cut's 15 rpm and the torque is cut after 1.5 s of engine rumble
+    if (live && g.rum > 0) T += Math.min(g.rum * C.SING_MAX_FRACTION * cap, C.J * TAU * g.rumHz * 1.05) * Math.sin(TAU * g.rumHz * t);
+    return clamp(T, -cap, cap) + pulseTorque(st);
+  }
+
   class Pair {
     constructor(a, b) {
       this.a = a; this.b = b;
@@ -894,7 +1244,9 @@ const HK = (() => {
                   free: false,                                                   // ZERO BOTH: unlocked
                   tug: 'play', r0A: 0, r0B: 0, rope: 0, winsA: 0, winsB: 0, winner: '', wonT: -99,
                   hA: null, hB: null, hi: 0,                                     // surgery delay buffer
-                  sp: 'A', holdT: 0, openT: -99, opens: 0, scrambles: 0, iA: null, iB: null, rearm: false };
+                  sp: 'A', holdT: 0, openT: -99, opens: 0, scrambles: 0, iA: null, iB: null, rearm: false,
+                  gA: gameSanitize(null), gB: gameSanitize(null),                 // v0.6.0 Games: each knob's feel
+                  gsA: { tap: null, bz: null, bzT0: 0, bzEnd: -1 }, gsB: { tap: null, bz: null, bzT0: 0, bzEnd: -1 } };
       this.prevA = a.state; this.prevB = b.state;
     }
     // Settings come from knob A's controller (one Safety panel, one set of sliders).
@@ -917,6 +1269,15 @@ const HK = (() => {
       ps.tug = 'play'; ps.r0A = 0; ps.r0B = 0; ps.rope = 0; ps.hA = null; ps.sp = 'A'; ps.holdT = this.a.time; ps.rearm = false;
     }
     setFree(on) { this.ps.free = !!on; }
+    // v0.6.0 Games: the screen's new feel for knob A and/or B ({ A: {...}, B: {...} }, any parts left out keep their
+    // value); reset: true first puts both back to no feel at all
+    setGame(m) {
+      const ps = this.ps;
+      if (!m || typeof m !== 'object') return;
+      if (m.reset) { ps.gA = gameSanitize(null); ps.gB = gameSanitize(null); }
+      if (m.A) ps.gA = gameSanitize(m.A, ps.gA);
+      if (m.B) ps.gB = gameSanitize(m.B, ps.gB);
+    }
     // spring + damper between angle B and g x angle A; slips past slipDeg; re-anchors (no snap) when it arms
     // or g changes, keeping any twist already held
     _link(thA, thB, g, slipDeg, stiff, live, capA, capB) {
@@ -962,9 +1323,19 @@ const HK = (() => {
         if (p.ratio > 1) {
           // plus speed matching, one-sided: A is pulled up to the speed a hand on B asks for, only while B leads
           // (nothing when B follows A, or is held)
-          const vA = b.w / g, lead = vA * (vA - a.w) > 0 ? PAIR_VFF * C.C_STABLE * (vA - a.w) : 0;
-          TA = clamp(TA + fricAssist(TA, a.w) + lead, -capA, capA);
-          a.st.pairLim = Math.abs(toRpm(b.w)) * Math.max(1, p.ratio) * 1.15;
+          // 5 Dec (psionic001, 6:1 at an 82 % cap: "the faster motor overspeeds", A "wants to jump itself ahead"): the
+          // gear has a top speed, PAIR_TOP x the trip at A. A is never driven past it, and a hand on B that asks
+          // for more feels the gearbox top out (drag on B).
+          const top = fromRpm(PAIR_TOP * a.tripRpm);
+          // The help (speed matching, friction help) only while B really leads: the link is twisted ahead in B's
+          // direction of travel. Before, B coasting on after a hand on A slowed counted as 'B leads' and pushed A
+          // on, and the friction help made A feel as if it drove itself.
+          const bLeads = ps.err * Math.sign(b.w) > d2r(PAIR_LEAD_DEG);
+          const vA = clamp(b.w / g, -top, top), lead = bLeads && vA * (vA - a.w) > 0 ? PAIR_VFF * C.C_STABLE * (vA - a.w) : 0;
+          TA = clamp(TA + (bLeads ? fricAssist(TA, a.w) : 0) + lead, -capA, capA);
+          a.st.pairLim = Math.min(Math.abs(toRpm(b.w)) * Math.max(1, p.ratio) * PAIR_LIM_X, PAIR_TOP * a.tripRpm);
+          const over = Math.abs(b.w) - top * Math.abs(g);
+          if (over > 0) TB = clamp(TB - PAIR_TOP_D * C.C_STABLE * over * Math.sign(b.w), -capB, capB);
         }
       } else if (p.kind === 2) {
         // Tug of war: a rope between two people who both turn clockwise to pull. The rope is a spring on
@@ -1025,9 +1396,21 @@ const HK = (() => {
         if (p.obst === 2) {                        // notch: a small groove at 'Obstacle at' that B drops into
           const wn = d2r(SURG_NOTCH_DEG), u = thB - W;
           if (Math.abs(u) < wn) TB -= Math.min(0.5 * capB, 0.25 * C.K_STABLE * wn) * Math.sin(Math.PI * u / wn) + 0.3 * C.C_STABLE * b.w;
-        } else if (thB > W) TB -= (p.obst ? 0.08 : 0.8) * C.K_STABLE * (thB - W) + 0.3 * C.C_STABLE * b.w;
+        } else {
+          // 5 Dec (psionic001: "the robot's wall should be solid on both ends. Currently I can turn anticlock and make the
+          // robot end drive through the red zone"): the obstacle is a block from W to W + SURG_ZONE_DEG, solid from
+          // both sides, so B lives between W + SURG_ZONE_DEG - 360 and W
+          const lo = W + d2r(SURG_ZONE_DEG) - TAU, k = (p.obst ? 0.08 : 0.8) * C.K_STABLE;
+          if (thB > W) TB -= k * (thB - W) + 0.3 * C.C_STABLE * b.w;
+          else if (thB < lo) TB -= k * (thB - lo) + 0.3 * C.C_STABLE * b.w;
+        }
         TA = clamp(TA, -capA, capA); TB = clamp(TB, -capB, capB);
         ps.err = eB;
+      } else if (p.kind === 5) {
+        // v0.6.0 Games: each knob plays the feel the screen's game asked for (see gameTorque)
+        ps.g = null; ps.err = 0;
+        TA = gameTorque(ps.gA, ps.gsA, thA, a.w, capA, a.st, t, live);
+        TB = gameTorque(ps.gB, ps.gsB, thB, b.w, capB, b.st, t, live);
       } else if (p.kind === 4) {
         // Two-person safe: each knob is a 100-number dial with light clicks and a sharper tumbler tick on its own
         // number. A rests on its number, then B on its own while A stays put: OPEN. A moving off first: start again.
@@ -1058,6 +1441,15 @@ const HK = (() => {
           const AA = amp(capA), AB = amp(capB);
           TA = -AA * Math.sin(TAU * thA / sp) - C.settleDamp(AA * TAU / sp, a.w) * a.w;
           TB = -AB * Math.sin(TAU * thB / sp) - C.settleDamp(AB * TAU / sp, b.w) * b.w;
+          // 5 Dec (psionic001: "the numbers should have a soft click"): the detent above is under the shaft's own friction
+          // at 3.6 deg a number, so each number also gets a soft 6 ms click pulse (Click strength). Never on top of
+          // a pulse still running (the harder tick on your own number).
+          if (live) for (const [s, th, cap] of [[a.st, thA, capA], [b.st, thB, capB]]) {
+            if (s.pulseLeft > 0) continue;
+            const i0 = s.clickIdx;
+            detentClick(s, SAFE2_CLICK_SHARP, th / sp, cap);
+            if (i0 !== null && s.clickIdx !== i0) s.pulseA *= (p.click / 100) * SAFE2_CLICK_A;
+          }
         }
         if (geared) {
           const [gA, gB] = this._link(thA, thB, 1, SAFE2_GEAR_SLIP, SAFE2_GEAR_STIFF, live, capA, capB);
@@ -1129,6 +1521,7 @@ const HK = (() => {
       this.governed = false;
       this.time = 0; this.lastSign = 0; this.reversals = []; this.oscTime = 0;
       this.armBlockUntil = 0; this.spinBlock = false; this.notice = ''; this.noticeUntil = 0;
+      this.autoOk = false;            // 5 Dec: an AUTO_START mode may start without a touch (set by enable / setMode)
       this.state = 'disabled';        // disabled | waiting | active | stopped
       this.stopReason = '';
       this.zero = 0;
@@ -1136,15 +1529,19 @@ const HK = (() => {
       this.w = 0; this.wSlow = 0; this.prevWSlow = 0; this.acc = 0;
       this.ramp = 0; this.touchRef = 0;
       this.st = { integ: 0, wv: 0, wvAngle: null, fh: 0, nx: 0, pid: { p: 0, i: 0, d: 0 }, anchor: null, nut: 0, tooth: 0,
-                  clickIdx: null, pulseLeft: 0, pulseN: 0, pulseDir: 0, pulseA: 0,
+                  clickIdx: null, clickT: null, clickDir: 0, pulseQuiet: 0, pulseLeft: 0, pulseN: 0, pulseDir: 0, pulseA: 0,
                   e: 0, eB: 0, gc: 0, hq: null, pE: 0, pS: 0, ga: null, db: null, dw: 0, du: 0, di: 0, crash: false, wob: 0, wsg: 0, wlast: 0, wprev: 0, wE: 0, menuIdx: 0, station: 0,
-                  safeU: null, safeStage: 0, safeBack: 0, safeOpen: false, safeExt: 0, safeDir: 0, safeRun: 0, safeNum: 0, safeVis: 0, safeVisU: null };
+                  safeU: null, safeStage: 0, safeBack: 0, safeOpen: false, safeExt: 0, safeDir: 0, safeRun: 0, safeNum: 0, safeVis: 0, safeVisU: null,
+                  now: 0, ftgt: 0, flim: 0, clkN: null, beatN: null, fx: null, fcatch: false, fwalk: false, flipU: null, flipS: 0, latch: null, lArm: true, lT: 0 };
       this.singPhase = 0; this.singHz = 0; this.singAmp = 0;
       this.out = 0; this.outUnits = 0; this.effT = 0;
       this.spd = null; this.csv = false; this.vt = 0; this.spdD = 0;   // v0.2.15 speed mode
       this.limited = false; this.atCap = false; this.capUse = 0;
       this.copperW = 0;
+      this.clockOff = 0;              // v0.5.0 Clock / Metronome: wall-clock seconds minus this.time (setClock)
     }
+    // v0.5.0: line the Clock up with real time (seconds past the minute, or any seconds count)
+    setClock(sec) { this.clockOff = sec - this.time; }
 
     // 3 Dec (psionic001: "Full power unlock should be universal"): every mode, the user accepts the warning first
     capLimit() { return this.capUnlocked ? C.FULL_CAP_PCT : C.HARD_CAP_PCT; }
@@ -1158,6 +1555,7 @@ const HK = (() => {
     enable() {
       if (this.state === 'active' || this.state === 'waiting') return;
       this.state = 'waiting'; this.stopReason = '';
+      this.autoOk = true;
       this._rearm();
       // 3 Dec (psionic001: "If I wind up spring before enable, then click enable it unwinds violently"): ENABLE
       // lands on the mode the same way a mode change does
@@ -1192,6 +1590,7 @@ const HK = (() => {
       if (!MODE_BY_ID[id]) return;
       this.mode = id;
       this.st.nut = 0;
+      this.autoOk = true;
       if (this.state === 'active') this.state = 'waiting';
       // v0.3.1 (psionic001, 19 Nov: Flywheel spinning, click Menu -> Menu spun and clicked out of control): a new
       // mode never takes over a spinning knob. Torque stays off until it has stopped.
@@ -1226,9 +1625,10 @@ const HK = (() => {
     _rearm() {
       this.touchRef = this.theta; this.ramp = 0;
       this.st.integ = 0; this.st.wv = this.w; this.st.wvAngle = null; this.st.fh = 0; this.st.nx = 0; this.singPhase = 0; this.st.anchor = null;
-      this.st.clickIdx = null; this.st.pulseLeft = 0;
+      this.st.clickIdx = null; this.st.clickT = null; this.st.clickDir = 0; this.st.pulseQuiet = 0; this.st.pulseLeft = 0;
       this.st.e = 0; this.st.eB = 0; this.st.gc = 0; this.st.hq = null; this.st.pE = 0; this.st.pS = 0; this.st.ga = null; this.st.db = null; this.st.dw = 0; this.st.du = 0; this.st.di = 0;
       this.st.crash = false; this.st.safeU = null; this.st.wob = 0; this.st.wsg = 0; this.st.wlast = 0; this.st.wprev = 0; this.st.wE = 0;
+      this.st.clkN = null; this.st.beatN = null; this.st.fx = null; this.st.fwalk = false; this.st.flipU = null; this.st.flipS = 0; this.st.latch = null; this.st.lArm = true; this.st.lT = 0;
     }
 
     /** One 1 kHz cycle. counts = actual position (6064h). Returns the 6071h value. */
@@ -1250,7 +1650,10 @@ const HK = (() => {
       // 1.5 s cut the torque and re-arm: turn the knob by hand to resume. No re-enable needed.
       const big = Math.abs(toRpm(this.w)) > 15;
       const sgn = big ? Math.sign(this.w) : 0;
-      if (sgn && this.lastSign && sgn !== this.lastSign) this.reversals.push(this.time);
+      // 5 Dec: not the reversals a click pulse just caused (see detentClick)
+      const quiet = this.st.pulseQuiet > 0;
+      if (quiet) this.st.pulseQuiet--;
+      if (sgn && this.lastSign && sgn !== this.lastSign && !quiet) this.reversals.push(this.time);
       if (sgn) this.lastSign = sgn;
       while (this.reversals.length && this.reversals[0] < this.time - 0.25) this.reversals.shift();
       if (this.reversals.length >= 3) this.oscTime += C.DT;
@@ -1259,6 +1662,7 @@ const HK = (() => {
         this.oscTime = 0; this.reversals.length = 0;
         this.state = 'waiting'; this.ramp = 0; this.st.integ = 0;
         this.armBlockUntil = this.time + 0.6;     // let the shaft settle before a touch can re-arm
+        this.autoOk = false;                      // ... and only a touch, never AUTO_START
         this.notice = 'Sustained oscillation: torque cut. Turn the knob to resume.';
         this.noticeUntil = this.time + 6;
       }
@@ -1267,7 +1671,8 @@ const HK = (() => {
       this.time += C.DT;
       this.governed = false;
 
-      if (this.state === 'waiting' && Math.abs(th - this.touchRef) > d2r(C.TOUCH_DEG)) {
+      if (this.state === 'waiting' && (Math.abs(th - this.touchRef) > d2r(C.TOUCH_DEG) ||
+          (this.autoOk && C.AUTO_START.includes(this.mode) && this.time >= this.armBlockUntil && !this.spinBlock))) {
         this.state = 'active'; this.ramp = 0; this.st.wv = this.w; this.st.wvAngle = null; this.st.fh = 0;
       }
 
@@ -1290,7 +1695,9 @@ const HK = (() => {
         this.effT = clamp(Kv * (vt - this.w), -cap, cap);
       } else if (this.state === 'active') {
         this.ramp = C.NO_RAMP.includes(this.mode) ? 1
-          : Math.min(1, this.ramp + C.DT / (C.FAST_RAMP.includes(this.mode) ? C.FAST_RAMP_S : C.RAMP_S));
+          : Math.min(1, this.ramp + C.DT / (C.FAST_RAMP.includes(this.mode) ? C.FAST_RAMP_S
+                                            : C.AUTO_START.includes(this.mode) ? C.AUTO_RAMP_S : C.RAMP_S));
+        this.st.now = this.time + this.clockOff;
         const r = modeTorque(this.mode, this.params[this.mode], th - this.zero, this.w, this.acc, cap, this.st);
         limited = r.limited;
         let eff = r.T;
@@ -1307,7 +1714,7 @@ const HK = (() => {
           const why = this.st.crash;
           this.st.crash = false; this.st.db = null; this.st.wob = 0;
           this.state = 'waiting'; this.ramp = 0; eff = 0;
-          this.armBlockUntil = this.time + 0.6;
+          this.armBlockUntil = this.time + 0.6; this.autoOk = false;
           this.notice = 'Crashed: the drone ' + why + '. Torque off. Turn the knob to fly again.';
           this.noticeUntil = this.time + 6;
         }
@@ -1341,11 +1748,14 @@ const HK = (() => {
         // which only your own spin can raise.
         const rpmNow = Math.abs(toRpm(this.w));
         let lim = Math.min(this.selfRpm, 0.8 * this.tripRpm);
-        if (this.mode === 'flywheel') lim = Math.max(lim, Math.abs(toRpm(this.st.wv)) * 1.05);
+        if (this.mode === 'flywheel' || this.mode === 'choc' || this.mode === 'drawer') lim = Math.max(lim, Math.abs(toRpm(this.st.wv)) * 1.05);
         // v0.4.0 gearbox: knob A may be driven as fast as a hand on knob B makes it go (x ratio), never past
         // 80 % of the overspeed trip (psionic001, 2 Dec: "8:1 ... too hard to turn the gear (B)")
         if (this.mode === 'pair' && this.st.pairLim > lim) lim = Math.min(this.st.pairLim, 0.8 * this.tripRpm);
         if (this.mode === 'magnet' || this.mode === 'switch') lim = Math.min(lim, C.MAGNET_SNAP_RPM);
+        // (5 Dec: not the Clock any more; its strong hold against a hand chattered on a 30 rpm limit, so it uses
+        // the normal motor-driven speed limit, like Spring)
+        if (this.mode === 'metro') lim = Math.min(lim, this.st.flim || C.FOLLOW_RPM);
         if (T * this.w > 0 && rpmNow > lim * 0.8) {
           const k = clamp((lim - rpmNow) / (lim * 0.2), 0, 1);
           if (k < 1) this.governed = true;
@@ -1426,6 +1836,6 @@ const HK = (() => {
   SimMotor.F_KINETIC = 0.03;
 
 
-  return { springFullDeg, C, MODES, MODE_BY_ID, SING_PARAMS, SING_MODES, Controller, SimMotor, Pair, modeTorque,
+  return { GAME_NAMES, gameSanitize, springFullDeg, C, MODES, MODE_BY_ID, SING_PARAMS, SING_MODES, Controller, SimMotor, Pair, modeTorque,
            clamp, lerp, d2r, r2d, toRpm, fromRpm, TAU, hash, droneBody };
 })();

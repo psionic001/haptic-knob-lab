@@ -28,6 +28,7 @@ for s in sc:
                 elif k == 'zero': c.set_zero()
                 elif k == 'newNut': c.new_nut()
                 elif k == 'lock': c.lock_safe()
+                elif k == 'clock': c.set_clock(v)
                 elif k == 'params': c.params[c.mode].update(v)
                 elif k == 'speed': c.set_speed_loop(v, 0.512)
         u = c.tick(cnt)

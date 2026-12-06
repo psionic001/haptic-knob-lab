@@ -28,7 +28,7 @@ import drive_link  # noqa: E402
 ALLOWED = {'settings', 'mode', 'zero', 'resetI', 'newNut', 'stop', 'enable', 'hand', 'connect', 'listen', 'feel',
            'back', 'disconnect', 'faultReset', 'measureStart', 'measureEnd', 'test', 'reverse',
            'record', 'restoreSettings', 'lock',
-           'dirCheck', 'pairFree'}   # v0.3.3: 'lock' was missing, so Safe Dial never re-locked on the drive
+           'dirCheck', 'pairFree', 'game'}   # v0.6.0 Games   # v0.3.3: 'lock' was missing, so Safe Dial never re-locked on the drive
 
 
 class State:
@@ -42,6 +42,10 @@ class State:
 
 def make_handler():
     class H(SimpleHTTPRequestHandler):
+        # v0.6.0: the Marble Maze loads three.js as a module, which browsers refuse unless it is served as
+        # JavaScript; some Windows registries map .js to text/plain, so say it here
+        extensions_map = dict(SimpleHTTPRequestHandler.extensions_map, **{'.js': 'text/javascript', '.mjs': 'text/javascript'})
+
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=APP, **kw)
 

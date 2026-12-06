@@ -1,6 +1,14 @@
 # Third-party software
 
-Haptic Knob Lab itself is MIT licensed (see `LICENSE`). It does not include any third-party code in this repository, but the live mode needs these, installed separately:
+Haptic Knob Lab itself is MIT licensed (see `LICENSE`).
+
+**Included in this repository (since v0.6.0, 5 Dec 2026):**
+
+| Component | Used for | Licence | Where |
+|---|---|---|---|
+| three.js r180 (`app/vendor/three/three.module.min.js`, `three.core.min.js`, unmodified) | The 3-D view of the Marble Maze game | MIT, Copyright 2010-2025 three.js authors (full text in `app/vendor/three/LICENSE`) | https://github.com/mrdoob/three.js |
+
+**Not included; the live mode needs these, installed separately:**
 
 | Component | Used for | Licence | Where |
 |---|---|---|---|

@@ -136,7 +136,7 @@
     if (s.time !== lastHistT) {
       lastHistT = s.time;
       history.push({ t: s.time, ang: r2d(ctl.theta - ctl.zero), T: ctl.out, rpm: toRpm(ctl.w),
-                     wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid),
+                     wv: toRpm(ctl.st.wv), pid: Object.assign({}, ctl.st.pid), tg: r2d(ctl.st.ftgt || 0),
                      angB: s.twoKnob ? r2d(H.ctl2.theta - H.ctl2.zero) : 0 });
       while (history.length && history[0].t < s.time - 8) history.shift();
     }
